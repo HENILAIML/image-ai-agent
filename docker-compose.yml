@@ -1,0 +1,20 @@
+services:
+  image-studio:
+    build: .
+    container_name: image-studio
+    ports:
+      - "5000:5000"
+    env_file:
+      - .env
+    volumes:
+      - ./outputs:/app/outputs
+      - ./models:/app/models
+    restart: unless-stopped
+    # Uncomment on AWS GPU instances with NVIDIA Container Toolkit:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]

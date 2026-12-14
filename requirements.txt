@@ -1,0 +1,17 @@
+flask>=3.0
+sqlalchemy>=2.0
+pymongo>=4.6
+dnspython>=2.6
+certifi
+python-dotenv
+gunicorn
+torch
+diffusers>=0.36
+transformers
+accelerate
+peft
+sentencepiece
+protobuf
+huggingface_hub
+pillow
+numpy

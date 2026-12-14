@@ -1,0 +1,116 @@
+"""All settings in one place. Change values here, in .env, or via environment variables."""
+import os
+from pathlib import Path
+from urllib.parse import quote_plus
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent
+
+# Load project-local .env safely (without walking up to user home .env)
+_local_env = BASE_DIR / ".env"
+if _local_env.is_file():
+    load_dotenv(_local_env, override=False)
+
+# Local models folder inside the project (drop downloaded models here)
+MODELS_DIR = Path(os.environ.get("MODELS_DIR", BASE_DIR / "models"))
+MODELS_DIR.mkdir(parents=True, exist_ok=True)
+
+# Base HF repo used for shared pipeline components (VAE, text encoder, tokenizer, scheduler)
+BASE_MODEL_REPO = os.environ.get("BASE_MODEL_REPO", "black-forest-labs/FLUX.2-klein-4B")
+
+
+def resolve_model_path() -> str:
+    """Return explicit MODEL_PATH, a local model folder/safetensors file, or default HF repo id."""
+    explicit = (os.environ.get("MODEL_PATH") or "").strip()
+    if explicit:
+        return explicit
+    if (MODELS_DIR / "model_index.json").is_file():
+        return str(MODELS_DIR)
+    for child in sorted(MODELS_DIR.iterdir()):
+        if child.is_dir() and (child / "model_index.json").is_file():
+            return str(child)
+    for sf in sorted(MODELS_DIR.glob("*.safetensors")):
+        if sf.is_file():
+            return str(sf)
+    for sf in sorted(BASE_DIR.glob("flux-2-klein*.safetensors")):
+        if sf.is_file():
+            return str(sf)
+    return BASE_MODEL_REPO
+
+
+# Model: a Hugging Face id (downloads automatically) or a local folder/file path.
+MODEL_PATH = resolve_model_path()
+
+# Optional: your trained LoRA (folder or .safetensors file). Leave empty for no LoRA.
+LORA_PATH = os.environ.get("LORA_PATH", "")
+LORA_WEIGHT_NAME = os.environ.get("LORA_WEIGHT_NAME", "pytorch_lora_weights.safetensors")
+LORA_SCALE = float(os.environ.get("LORA_SCALE", "1.0"))
+
+# Steps / guidance: the fast model uses 4 steps and guidance 1.0, the base model 40 and 4.0
+_is_base = "base" in MODEL_PATH.lower()
+STEPS = int(os.environ.get("STEPS", 40 if _is_base else 4))
+GUIDANCE = float(os.environ.get("GUIDANCE", 4.0 if _is_base else 1.0))
+
+# Maximum pixels per image. 1024*1024 is safe for a 15 GB T4. Raise it on a bigger GPU.
+MAX_PIXELS = int(os.environ.get("MAX_PIXELS", 1024 * 1024))
+DEFAULT_SIZE = (1024, 1024)   # used when the prompt gives no size hint
+
+# "bfloat16", "float16" or "auto". On a T4, if images come out black, try float16.
+DTYPE = os.environ.get("DTYPE", "bfloat16")
+
+# How to fit the model on the GPU: "auto" picks by GPU memory, or force "none", "model", "sequential"
+OFFLOAD = os.environ.get("OFFLOAD", "auto")
+
+HOST = os.environ.get("HOST", "0.0.0.0")
+PORT = int(os.environ.get("PORT", "5000"))
+
+OUTPUT_DIR = Path(os.environ.get("OUTPUT_DIR", BASE_DIR / "outputs"))
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+# App data, database & authentication settings
+PROMPT_LIMIT = int(os.environ.get("PROMPT_LIMIT", "20"))
+
+# MongoDB Atlas (active automatically once MONGODB_URI has a real password or MONGODB_PASSWORD is set)
+MONGODB_URI = os.environ.get("MONGODB_URI", "")
+MONGODB_PASSWORD = os.environ.get("MONGODB_PASSWORD", "")
+MONGODB_DB_NAME = os.environ.get("MONGODB_DB_NAME", "multimind")
+
+
+def resolve_mongodb_uri() -> str:
+    """Return a usable MongoDB URI when configured with a real password, else empty string."""
+    uri = (os.environ.get("MONGODB_URI", MONGODB_URI) or "").strip()
+    pwd = (os.environ.get("MONGODB_PASSWORD", MONGODB_PASSWORD) or "").strip()
+    if not uri:
+        return ""
+    if "YOUR_PASSWORD" in uri:
+        if not pwd:
+            return ""
+        return uri.replace("YOUR_PASSWORD", quote_plus(pwd))
+    if pwd and "://" in uri and "@" in uri:
+        scheme, rest = uri.split("://", 1)
+        creds, host_part = rest.split("@", 1)
+        if ":" in creds:
+            user, _old_pwd = creds.split(":", 1)
+            return f"{scheme}://{user}:{quote_plus(pwd)}@{host_part}"
+    return uri
+
+
+# SQL fallback (SQLite locally; set DATABASE_URL for AWS RDS PostgreSQL/MySQL)
+DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{(OUTPUT_DIR / 'studio.db').as_posix()}")
+USERS_FILE = Path(os.environ.get("USERS_FILE", OUTPUT_DIR / "users.json"))
+PROMPTS_FILE = Path(os.environ.get("PROMPTS_FILE", OUTPUT_DIR / "prompts.json"))
+SECRET_KEY_FILE = Path(os.environ.get("SECRET_KEY_FILE", OUTPUT_DIR / ".secret_key"))
+
+# Google OAuth 2.0 (set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET for Google login)
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
+GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
+GOOGLE_REDIRECT_URI = os.environ.get("GOOGLE_REDIRECT_URI", "")
+SESSION_COOKIE_SECURE = os.environ.get("SESSION_COOKIE_SECURE", "0").lower() in ("1", "true", "yes")
+
+# Optional lightweight mock mode for UI testing without loading the 12 GB model ("1" to enable)
+MOCK_MODEL = os.environ.get("MOCK_MODEL", "0").lower() in ("1", "true", "yes")
+
+# Vision model used to convert reference images into descriptive prompts (set "none" to use pixel analysis only)
+CAPTION_MODEL = os.environ.get("CAPTION_MODEL", "Salesforce/blip-image-captioning-base")
+MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "15"))

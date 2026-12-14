@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Image Studio</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <!-- AUTH VIEW (LOGIN / REGISTER) -->
+  <section id="auth-screen" class="auth-screen" hidden>
+    <div class="auth-card">
+      <div class="auth-brand">
+        <svg class="studio-logo studio-logo-lg" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect x="2.5" y="2.5" width="31" height="31" rx="9" stroke="currentColor" stroke-width="2"/>
+          <path d="M18 7.5L20.7 15.3L28.5 18L20.7 20.7L18 28.5L15.3 20.7L7.5 18L15.3 15.3L18 7.5Z" fill="currentColor"/>
+          <circle cx="18" cy="18" r="2.4" fill="#000000"/>
+          <circle cx="27.5" cy="8.5" r="1.6" fill="currentColor"/>
+        </svg>
+        <div>
+          <h1 class="auth-title">Image Studio</h1>
+          <p class="auth-subtitle" id="auth-subtitle">Sign in to your monochrome workspace</p>
+        </div>
+      </div>
+
+      <form id="auth-form" class="auth-form" novalidate>
+        <div class="field">
+          <label for="auth-username">Username</label>
+          <input
+            type="text"
+            id="auth-username"
+            name="username"
+            autocomplete="username"
+            placeholder="Enter username"
+            required
+          >
+        </div>
+
+        <div class="field">
+          <label for="auth-password">Password</label>
+          <input
+            type="password"
+            id="auth-password"
+            name="password"
+            autocomplete="current-password"
+            placeholder="Enter password"
+            required
+          >
+        </div>
+
+        <p class="notice-banner" id="auth-error" role="alert" hidden></p>
+
+        <button type="submit" class="btn btn-primary btn-full" id="auth-submit">Log in</button>
+      </form>
+
+      <div class="auth-divider" aria-hidden="true"><span>or</span></div>
+
+      <a href="/auth/google" class="btn btn-outline btn-full google-btn" id="google-login-btn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"/>
+        </svg>
+        <span>Continue with Google</span>
+      </a>
+
+      <div class="auth-footer">
+        <span class="muted" id="auth-switch-hint">New here?</span>
+        <button type="button" class="link-btn" id="auth-toggle">Create account</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN WORKSPACE SHELL -->
+  <div id="workspace-shell" class="workspace-shell" hidden>
+    <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
+
+    <!-- LEFT SIDEBAR -->
+    <aside class="sidebar" id="sidebar" aria-label="Workspace navigation">
+      <div class="sidebar-top">
+        <div class="brand-row">
+          <svg class="studio-logo" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <rect x="2.5" y="2.5" width="31" height="31" rx="9" stroke="currentColor" stroke-width="2"/>
+            <path d="M18 7.5L20.7 15.3L28.5 18L20.7 20.7L18 28.5L15.3 20.7L7.5 18L15.3 15.3L18 7.5Z" fill="currentColor"/>
+            <circle cx="18" cy="18" r="2.4" fill="#000000"/>
+            <circle cx="27.5" cy="8.5" r="1.6" fill="currentColor"/>
+          </svg>
+          <span class="brand-name">Image Studio</span>
+        </div>
+        <button type="button" class="icon-btn mobile-only" id="sidebar-close" aria-label="Close sidebar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Primary Left Actions: 1) New Image Generation, 2) Gallery -->
+      <nav class="sidebar-nav" aria-label="Pages">
+        <button type="button" class="nav-item active" id="nav-create" data-route="create">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M12 5v14M5 12h14"/>
+          </svg>
+          <span>New Generation</span>
+        </button>
+
+        <button type="button" class="nav-item" id="nav-gallery" data-route="gallery">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2"/>
+            <circle cx="8.5" cy="8.5" r="1.5"/>
+            <path d="M21 15l-5-5L5 21"/>
+          </svg>
+          <span>Gallery</span>
+          <span class="nav-badge" id="gallery-badge">0</span>
+        </button>
+      </nav>
+
+      <!-- Recent Prompts (up to 20 prompts sent by the user) -->
+      <div class="prompts-section">
+        <div class="prompts-header">
+          <span class="prompts-label">Recent Prompts</span>
+          <span class="prompts-count" id="prompts-count">0 / 20</span>
+        </div>
+        <div class="prompts-list" id="prompts-list" role="list">
+          <p class="prompts-empty" id="prompts-empty">No prompts yet.</p>
+        </div>
+      </div>
+
+      <!-- Bottom Left: Login / Logout System -->
+      <div class="sidebar-footer">
+        <div class="user-card" id="user-card">
+          <div class="user-avatar" id="user-avatar" aria-hidden="true">U</div>
+          <div class="user-meta">
+            <span class="user-name" id="user-name">User</span>
+            <span class="user-role">Signed in</span>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" id="logout-btn">Log out</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- RIGHT WORKSPACE AREA -->
+    <div class="main-area">
+      <header class="workspace-header">
+        <div class="header-left">
+          <button type="button" class="icon-btn mobile-only" id="sidebar-open" aria-label="Open sidebar">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 6h18M3 12h18M3 18h18"/>
+            </svg>
+          </button>
+          <span class="page-heading" id="page-heading">New Generation</span>
+        </div>
+        <div class="status-pill" id="status-pill" role="status">
+          <span class="status-dot" id="status-dot"></span>
+          <span id="status-text">Checking model...</span>
+        </div>
+      </header>
+
+      <!-- PAGE 1: CLEAN PROMPT GENERATION VIEW -->
+      <main id="page-create" class="page page-create">
+        <div class="create-scroll" id="create-feed" aria-live="polite">
+          <div class="empty-stage" id="empty-stage">
+            <svg class="studio-logo studio-logo-xl empty-logo" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <rect x="2.5" y="2.5" width="31" height="31" rx="9" stroke="currentColor" stroke-width="2"/>
+              <path d="M18 7.5L20.7 15.3L28.5 18L20.7 20.7L18 28.5L15.3 20.7L7.5 18L15.3 15.3L18 7.5Z" fill="currentColor"/>
+              <circle cx="18" cy="18" r="2.4" fill="#000000"/>
+              <circle cx="27.5" cy="8.5" r="1.6" fill="currentColor"/>
+            </svg>
+            <h2>Create with a prompt</h2>
+            <p class="muted empty-desc">
+              Write what you want to see. Any dimensions in your prompt are used automatically, or 1024 × 1024 by default.
+            </p>
+            <div class="starter-prompts" id="starter-prompts">
+              <button type="button" class="starter-chip" data-prompt="Minimalist brutalist concrete studio bathed in soft morning sunlight">
+                Brutalist concrete studio in morning light
+              </button>
+              <button type="button" class="starter-chip" data-prompt="Monochrome editorial portrait with dramatic rim lighting and crisp shadows">
+                Monochrome editorial portrait
+              </button>
+              <button type="button" class="starter-chip" data-prompt="Cinematic rain-soaked city street at midnight with reflections">
+                Rain-soaked city street at midnight
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-wrap">
+          <p class="notice-banner composer-error" id="generate-error" role="alert" hidden></p>
+          <form class="composer-bar" id="generate-form">
+            <div class="ref-preview-row" id="ref-preview-row" hidden>
+              <img class="ref-thumb" id="ref-thumb" src="" alt="Reference preview">
+              <div class="ref-meta">
+                <span class="ref-name" id="ref-name">Reference image</span>
+                <span class="ref-hint muted" id="ref-hint">Will convert to prompt and generate</span>
+              </div>
+              <button type="button" class="icon-btn ref-clear-btn" id="ref-clear-btn" aria-label="Remove reference image">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M18 6L6 18M6 6l12 12"/>
+                </svg>
+              </button>
+            </div>
+
+            <div class="composer-input-row">
+              <input type="file" id="ref-file-input" accept="image/*" hidden>
+              <button
+                type="button"
+                class="attach-btn"
+                id="attach-btn"
+                title="Add reference photo"
+                aria-label="Add reference photo"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 5v14M5 12h14"/>
+                </svg>
+              </button>
+              <label for="prompt-input" class="sr-only">Prompt</label>
+              <textarea
+                id="prompt-input"
+                rows="1"
+                placeholder="Describe an image..."
+              ></textarea>
+              <button type="submit" class="send-btn" id="generate-btn" aria-label="Generate image" disabled>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M12 19V5M5 12l7-7 7 7"/>
+                </svg>
+              </button>
+            </div>
+          </form>
+        </div>
+      </main>
+
+      <!-- PAGE 2: GALLERY VIEW -->
+      <main id="page-gallery" class="page page-gallery" hidden>
+        <div class="gallery-toolbar">
+          <div class="search-box">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="M21 21l-4.35-4.35"/>
+            </svg>
+            <label for="gallery-search" class="sr-only">Filter gallery by prompt</label>
+            <input type="search" id="gallery-search" placeholder="Search stored images by prompt...">
+          </div>
+          <span class="muted" id="gallery-count">0 images</span>
+        </div>
+
+        <p class="notice-banner" id="gallery-error" role="alert" hidden></p>
+
+        <div class="gallery-empty" id="gallery-empty" hidden>
+          <p class="muted">No stored images yet. Generate an image to see it here.</p>
+        </div>
+
+        <div class="gallery-grid" id="gallery-grid"></div>
+      </main>
+    </div>
+  </div>
+
+  <!-- IMAGE LIGHTBOX MODAL (GALLERY PREVIEW / DOWNLOAD / DELETE) -->
+  <div class="modal-backdrop" id="image-modal" role="dialog" aria-modal="true" aria-labelledby="modal-prompt" hidden>
+    <div class="modal-dialog">
+      <div class="modal-top">
+        <p class="modal-prompt" id="modal-prompt"></p>
+        <button type="button" class="icon-btn" id="modal-close" aria-label="Close preview">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-image-wrap">
+        <img id="modal-image" src="" alt="">
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" id="modal-ref-btn">Use as reference</button>
+        <button type="button" class="btn btn-outline" id="modal-reuse-btn">Use prompt</button>
+        <a class="btn btn-primary" id="modal-download-btn" href="#" download>Download</a>
+        <button type="button" class="btn btn-outline" id="modal-delete-btn">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

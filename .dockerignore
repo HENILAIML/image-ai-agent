@@ -1,0 +1,12 @@
+.env
+.git
+.gitignore
+__pycache__
+*.pyc
+.pytest_cache
+outputs/*
+!outputs/.gitkeep
+models/*
+!models/.gitkeep
+!models/README.txt
+*.safetensors
