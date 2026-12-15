@@ -1,7 +1,6 @@
 """Turns a prompt or reference image into an image; stores gallery records & 20-prompt history in DB."""
 import gc
 import logging
-import math
 from pathlib import Path
 import random
 import threading
@@ -104,24 +103,19 @@ def generate_image_with_reference(
     image_id: str,
     final_prompt: str,
     original_prompt: str = "",
-    strength: float | None = None,
     width: int | None = None,
     height: int | None = None,
     steps: int | None = None,
     username: str = "default",
 ) -> dict:
-    """Run SDXL img2img (sharing existing pipeline weights) from an uploaded reference image."""
-    img2img_pipe = model_loader.get_img2img_pipeline()
-    if img2img_pipe is None:
+    """Run reference-conditioned generation through the already-loaded Flux.2 Klein pipeline."""
+    pipe = model_loader.get_pipeline()
+    if pipe is None:
         raise RuntimeError("The model is not loaded yet.")
 
     clean_final = (final_prompt or "").strip() or (original_prompt or "").strip()
     if not clean_final:
         raise ValueError("A prompt is required for reference generation.")
-
-    ref_strength = config.DEFAULT_REF_STRENGTH if strength is None else float(strength)
-    if not (0.05 <= ref_strength <= 1.0):
-        raise ValueError("strength must be between 0.05 and 1.0.")
 
     default_w, default_h = config.DEFAULT_SIZE
     req_w = int(width) if width is not None else default_w
@@ -133,8 +127,6 @@ def generate_image_with_reference(
     num_steps = int(steps) if steps is not None else int(config.STEPS)
     if not (1 <= num_steps <= 100):
         raise ValueError("steps must be between 1 and 100.")
-    # Ensure at least 1 denoising step after diffusers multiplies num_inference_steps * strength
-    effective_steps = max(num_steps, math.ceil(1.0 / ref_strength))
 
     with Image.open(image_path) as ref_img:
         ref_rgb = ref_img.convert("RGB")
@@ -143,11 +135,12 @@ def generate_image_with_reference(
     seed = random.randint(0, 2**31 - 1)
     with _gen_lock:
         if config.MOCK_MODEL:
-            image = img2img_pipe(
+            image = pipe(
                 prompt=clean_final,
                 image=ref_resized,
-                strength=ref_strength,
-                num_inference_steps=effective_steps,
+                width=target_w,
+                height=target_h,
+                num_inference_steps=num_steps,
                 guidance_scale=config.GUIDANCE,
             ).images[0]
         else:
@@ -161,14 +154,13 @@ def generate_image_with_reference(
                     gc.collect()
                     if torch.cuda.is_available():
                         torch.cuda.empty_cache()
-                    image = img2img_pipe(
+                    image = pipe(
                         prompt=clean_final,
                         image=cur_ref,
-                        strength=ref_strength,
-                        num_inference_steps=effective_steps,
+                        width=cur_w,
+                        height=cur_h,
+                        num_inference_steps=num_steps,
                         guidance_scale=config.GUIDANCE,
-                        original_size=(cur_w, cur_h),
-                        target_size=(cur_w, cur_h),
                         generator=torch.Generator("cpu").manual_seed(seed),
                     ).images[0]
                     target_w, target_h = cur_w, cur_h
@@ -197,10 +189,10 @@ def generate_image_with_reference(
         "original_prompt": clean_original,
         "enhanced_prompt": clean_final,
         "user_prompt": clean_original,
-        "image_prompt": f"ref:{image_id} (strength={ref_strength:.2f})",
-        "mode": "img2img",
+        "image_prompt": f"ref:{image_id}",
+        "mode": "reference",
         "reference_image_id": image_id,
-        "strength": round(ref_strength, 3),
+        "strength": None,
         "width": target_w,
         "height": target_h,
         "seed": seed,
@@ -211,12 +203,11 @@ def generate_image_with_reference(
     db.save_image_and_prompt(record, config.PROMPT_LIMIT)
     record.pop("user_key", None)
     logger.info(
-        "Generated img2img file=%s (%dx%d, strength=%.2f, steps=%d) for user=%s",
+        "Generated Flux2 reference file=%s (%dx%d, steps=%d) for user=%s",
         name,
         target_w,
         target_h,
-        ref_strength,
-        effective_steps,
+        num_steps,
         user_key,
     )
     return record

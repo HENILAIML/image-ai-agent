@@ -115,7 +115,7 @@ MOCK_MODEL = os.environ.get("MOCK_MODEL", "0").lower() in ("1", "true", "yes")
 CAPTION_MODEL = os.environ.get("CAPTION_MODEL", "Salesforce/blip-image-captioning-base")
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "15"))
 
-# Reference image upload, SmolVLM analysis, prompt enhancement & img2img settings
+# Reference image upload, SmolVLM analysis, prompt enhancement & reference generation settings
 MAX_REF_UPLOAD_MB = int(os.environ.get("MAX_REF_UPLOAD_MB", "5"))
 MAX_REF_IMAGE_DIM = int(os.environ.get("MAX_REF_IMAGE_DIM", "4096"))
 ALLOWED_REF_EXTENSIONS = ("jpg", "jpeg", "png", "webp")
@@ -141,5 +141,4 @@ SMOLVLM_UNLOAD_AFTER_USE = os.environ.get("SMOLVLM_UNLOAD_AFTER_USE", "0").lower
 SMOLVLM_OFFLINE_ONLY = os.environ.get("SMOLVLM_OFFLINE_ONLY", "0").lower() in ("1", "true", "yes")
 
 ENHANCED_PROMPT_MAX_WORDS = int(os.environ.get("ENHANCED_PROMPT_MAX_WORDS", "65"))
-DEFAULT_REF_STRENGTH = float(os.environ.get("DEFAULT_REF_STRENGTH", "0.55"))
 DEFAULT_CPU_IMG_SIZE = int(os.environ.get("DEFAULT_CPU_IMG_SIZE", "512"))

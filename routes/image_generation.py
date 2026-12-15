@@ -1,4 +1,4 @@
-"""Blueprint for reference-guided image-to-image generation."""
+"""Blueprint for reference-conditioned generation via the loaded Flux.2 Klein pipeline."""
 from __future__ import annotations
 
 import logging
@@ -18,7 +18,7 @@ image_generation_bp = Blueprint("image_generation", __name__, url_prefix="/api/i
 @image_generation_bp.post("/generate-with-reference")
 @auth.login_required
 def generate_with_reference_route():
-    """Generate an image conditioned on an uploaded reference image using img2img."""
+    """Generate an image conditioned on an uploaded reference image using Flux.2 Klein."""
     data = request.get_json(silent=True) or {}
     image_id = (data.get("image_id") or "").strip()
     if not image_id:
@@ -34,14 +34,6 @@ def generate_with_reference_route():
         return jsonify({"error": "final_prompt or original_prompt is required."}), 400
     if len(effective_prompt) > 4000 or len(original_prompt) > 4000:
         return jsonify({"error": "The prompt is too long. Keep it under 4000 characters."}), 400
-
-    raw_strength = data.get("strength")
-    strength = None
-    if raw_strength is not None and raw_strength != "":
-        try:
-            strength = float(raw_strength)
-        except (TypeError, ValueError):
-            return jsonify({"error": "strength must be a number between 0.05 and 1.0."}), 400
 
     def _parse_opt_int(val, name: str):
         if val is None or val == "":
@@ -75,7 +67,6 @@ def generate_with_reference_route():
             image_id=image_id,
             final_prompt=effective_prompt,
             original_prompt=original_prompt,
-            strength=strength,
             width=width,
             height=height,
             steps=steps,
@@ -85,7 +76,7 @@ def generate_with_reference_route():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except RuntimeError as exc:
-        logger.warning("Reference generation unavailable or incompatible: %s", exc)
+        logger.warning("Reference generation failed: %s", exc)
         return jsonify({"error": str(exc)}), 500
     except Exception as exc:
         logger.exception("Unexpected error during generate-with-reference")

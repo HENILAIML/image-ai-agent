@@ -284,7 +284,7 @@ def test_phase3_enhance_prompt_preserves_original_and_word_budget(authed_client)
     assert authed_client.post("/api/image-analysis/enhance-prompt", json={}).status_code == 400
 
 
-def test_phase4_generate_with_reference_and_sdxl_from_pipe_sharing(authed_client, monkeypatch):
+def test_phase4_generate_with_reference_and_flux2_reuse(authed_client, monkeypatch):
     # Upload a reference image
     up = authed_client.post(
         "/api/image-analysis/upload",
@@ -294,19 +294,18 @@ def test_phase4_generate_with_reference_and_sdxl_from_pipe_sharing(authed_client
     assert up.status_code == 201
     image_id = up.get_json()["image_id"]
 
-    # Missing image_id / unknown image_id / invalid strength
+    # Missing image_id / unknown image_id / invalid dimensions
     assert authed_client.post("/api/image-generation/generate-with-reference", json={"final_prompt": "x"}).status_code == 400
     assert authed_client.post("/api/image-generation/generate-with-reference", json={"image_id": "b" * 32, "final_prompt": "x"}).status_code == 404
-    assert authed_client.post("/api/image-generation/generate-with-reference", json={"image_id": image_id, "final_prompt": "x", "strength": 1.5}).status_code == 400
+    assert authed_client.post("/api/image-generation/generate-with-reference", json={"image_id": image_id, "final_prompt": "x", "width": 64}).status_code == 400
 
-    # Mock img2img generation stores metadata and appears in history & /outputs/
+    # Mock Flux.2 reference generation stores metadata and appears in history & /outputs/
     gen = authed_client.post(
         "/api/image-generation/generate-with-reference",
         json={
             "image_id": image_id,
             "original_prompt": "Put this chair in a Nordic loft",
             "final_prompt": "Put this chair in a Nordic loft, oak wood, warm light, high detail",
-            "strength": 0.55,
             "width": 512,
             "height": 512,
             "steps": 4,
@@ -314,9 +313,8 @@ def test_phase4_generate_with_reference_and_sdxl_from_pipe_sharing(authed_client
     )
     assert gen.status_code == 200, gen.get_data(as_text=True)
     rec = gen.get_json()
-    assert rec["mode"] == "img2img"
+    assert rec["mode"] == "reference"
     assert rec["reference_image_id"] == image_id
-    assert rec["strength"] == 0.55
     assert rec["original_prompt"] == "Put this chair in a Nordic loft"
     assert rec["enhanced_prompt"] == "Put this chair in a Nordic loft, oak wood, warm light, high detail"
     assert (rec["width"], rec["height"]) == (512, 512)
@@ -326,69 +324,38 @@ def test_phase4_generate_with_reference_and_sdxl_from_pipe_sharing(authed_client
     history = authed_client.get("/api/history").get_json()
     assert len(history) == 1
     assert history[0]["reference_image_id"] == image_id
-    assert history[0]["strength"] == 0.55
 
-    # Verify StableDiffusionXLImg2ImgPipeline.from_pipe path shares weights & caches img2img pipe
-    import diffusers
+    # Verify non-mock reference generation reuses the existing loaded Flux.2 Klein pipeline with image=
     from types import SimpleNamespace
 
-    from_pipe_calls = []
+    pipe_calls = []
 
-    class _FakeSDXLPipe:
-        pass
-
-    class _FakeImg2ImgPipe:
-        def __init__(self, source):
-            self.source = source
-
+    class _FakeFlux2Pipe:
         def __call__(self, **kwargs):
+            pipe_calls.append(kwargs)
             assert kwargs["image"].size == (512, 512)
-            assert kwargs["strength"] == 0.6
-            assert kwargs["original_size"] == (512, 512)
-            assert kwargs["target_size"] == (512, 512)
+            assert kwargs["width"] == 512 and kwargs["height"] == 512
             return SimpleNamespace(images=[Image.new("RGB", (512, 512), (42, 42, 42))])
 
-    class _FakeSDXLImg2ImgCls:
-        @classmethod
-        def from_pipe(cls, pipe):
-            from_pipe_calls.append(pipe)
-            return _FakeImg2ImgPipe(pipe)
-
-    fake_base_pipe = _FakeSDXLPipe()
+    fake_flux_pipe = _FakeFlux2Pipe()
     monkeypatch.setattr(config, "MOCK_MODEL", False)
-    monkeypatch.setitem(model_loader._state, "pipe", fake_base_pipe)
+    monkeypatch.setitem(model_loader._state, "pipe", fake_flux_pipe)
     monkeypatch.setitem(model_loader._state, "status", "ready")
-    monkeypatch.setitem(model_loader._img2img_cache, "source_id", None)
-    monkeypatch.setitem(model_loader._img2img_cache, "pipe", None)
-    monkeypatch.setattr(diffusers, "StableDiffusionXLImg2ImgPipeline", _FakeSDXLImg2ImgCls)
 
-    r_sdxl_1 = authed_client.post(
+    r_flux_1 = authed_client.post(
         "/api/image-generation/generate-with-reference",
         json={
             "image_id": image_id,
             "original_prompt": "chair",
             "final_prompt": "chair in studio",
-            "strength": 0.6,
             "width": 512,
             "height": 512,
             "steps": 4,
         },
     )
-    assert r_sdxl_1.status_code == 200
-    r_sdxl_2 = authed_client.post(
-        "/api/image-generation/generate-with-reference",
-        json={
-            "image_id": image_id,
-            "original_prompt": "chair",
-            "final_prompt": "chair in loft",
-            "strength": 0.6,
-            "width": 512,
-            "height": 512,
-            "steps": 4,
-        },
-    )
-    assert r_sdxl_2.status_code == 200
-    assert len(from_pipe_calls) == 1 and from_pipe_calls[0] is fake_base_pipe
+    assert r_flux_1.status_code == 200
+    assert len(pipe_calls) == 1
+    assert pipe_calls[0]["prompt"] == "chair in studio"
 
 
 def test_phase6_live_http_reference_workflow_and_regressions(tmp_path):
@@ -440,7 +407,7 @@ def test_phase6_live_http_reference_workflow_and_regressions(tmp_path):
                     assert resp.status == 200
                     assert "analyze-btn" in html
                     assert "enhance-prompt-btn" in html
-                    assert "strength-slider" in html
+                    assert "ref-generate-btn" in html
                     break
             except Exception:
                 time.sleep(0.25)
@@ -522,15 +489,13 @@ def test_phase6_live_http_reference_workflow_and_regressions(tmp_path):
                 "image_id": up2["image_id"],
                 "original_prompt": enh["original_prompt"],
                 "final_prompt": enh["enhanced_prompt"],
-                "strength": 0.55,
                 "width": 512,
                 "height": 512,
             },
         )
         assert gen_code == 200
-        assert gen["mode"] == "img2img"
+        assert gen["mode"] == "reference"
         assert gen["reference_image_id"] == up2["image_id"]
-        assert gen["strength"] == 0.55
 
         # 4. Verify history & /outputs/ & regression on /api/generate
         _, hist = call_json("/api/history")

@@ -86,8 +86,6 @@
     refRowComposition: document.getElementById("ref-row-composition"),
     refTextComposition: document.getElementById("ref-text-composition"),
     enhancePromptBtn: document.getElementById("enhance-prompt-btn"),
-    strengthSlider: document.getElementById("strength-slider"),
-    strengthValue: document.getElementById("strength-value"),
     enhancedPromptInput: document.getElementById("enhanced-prompt-input"),
     refGenerateBtn: document.getElementById("ref-generate-btn"),
     refPreviewRow: document.getElementById("ref-preview-row"),
@@ -506,7 +504,6 @@
     els.refReplaceBtn.disabled = busy || !hasUploadedRef;
     els.refClearBtn.disabled = busy || (!hasUploadedRef && !state.uploadingRef);
     els.enhancePromptBtn.disabled = busy || !hasUploadedRef;
-    els.strengthSlider.disabled = busy;
     document.querySelectorAll(".ref-size-pill").forEach(function (btn) {
       btn.disabled = busy;
     });
@@ -874,7 +871,6 @@
       return;
     }
 
-    const strength = parseFloat(els.strengthSlider.value) || 0.55;
     const size = state.referenceSize || 512;
     const refPreviewSrc = state.referenceUrl;
 
@@ -906,7 +902,7 @@
     const statusText = document.createElement("span");
     statusText.className = "muted";
     let seconds = 0;
-    const baseMsg = "Generating with reference (" + size + "x" + size + ", strength " + strength.toFixed(2) + ")";
+    const baseMsg = "Generating with Flux.2 Klein reference (" + size + "x" + size + ")";
     statusText.textContent = baseMsg + "... (0s)";
     genBox.appendChild(spinner);
     genBox.appendChild(statusText);
@@ -930,7 +926,6 @@
           image_id: state.referenceImageId,
           final_prompt: finalPrompt,
           original_prompt: originalPrompt,
-          strength: strength,
           width: size,
           height: size
         })
@@ -1252,11 +1247,6 @@
     els.refGenerateBtn.addEventListener("click", submitGenerateWithReference);
 
     els.enhancedPromptInput.addEventListener("input", updateGenerateAvailability);
-
-    els.strengthSlider.addEventListener("input", function () {
-      const val = parseFloat(els.strengthSlider.value) || 0.55;
-      els.strengthValue.textContent = val.toFixed(2);
-    });
 
     document.querySelectorAll(".ref-size-pill").forEach(function (pill) {
       pill.addEventListener("click", function () {

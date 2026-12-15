@@ -11,7 +11,6 @@ import config
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
 _lock = threading.Lock()
-_img2img_cache = {"source_id": None, "pipe": None}
 _state = {
     "pipe": None,
     "status": "idle",        # idle | loading | ready | error
@@ -37,37 +36,6 @@ def get_state():
 
 def get_pipeline():
     return _state["pipe"]
-
-
-def get_img2img_pipeline():
-    """Build or return a shared-weights StableDiffusionXLImg2ImgPipeline from the loaded pipeline."""
-    pipe = _state["pipe"]
-    if pipe is None:
-        return None
-
-    if config.MOCK_MODEL:
-        return _create_mock_img2img_pipeline()
-
-    pipe_id = id(pipe)
-    with _lock:
-        if _img2img_cache["source_id"] == pipe_id and _img2img_cache["pipe"] is not None:
-            return _img2img_cache["pipe"]
-
-        from diffusers import StableDiffusionXLImg2ImgPipeline
-
-        # Share all model components (UNet, VAE, text encoders, scheduler) without copying weights
-        try:
-            img2img_pipe = StableDiffusionXLImg2ImgPipeline.from_pipe(pipe)
-        except Exception as exc:
-            raise RuntimeError(
-                f"Active pipeline ({type(pipe).__name__}) is not compatible with "
-                "StableDiffusionXLImg2ImgPipeline.from_pipe(). "
-                "Consider using an SDXL base pipeline, IP-Adapter for SDXL, or ControlNet."
-            ) from exc
-
-        _img2img_cache["source_id"] = pipe_id
-        _img2img_cache["pipe"] = img2img_pipe
-        return img2img_pipe
 
 
 def _set(**kw):
@@ -188,9 +156,20 @@ def remove_lora():
 def _create_mock_pipeline():
     """Return a lightweight monochrome Pillow pipeline when MOCK_MODEL=1."""
     from types import SimpleNamespace
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageEnhance
 
-    def mock_pipe(prompt="", width=1024, height=1024, **_kwargs):
+    def mock_pipe(prompt="", width=1024, height=1024, image=None, **_kwargs):
+        if image is not None:
+            base = image.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+            overlay = Image.new("RGB", (width, height), (18, 18, 18))
+            img = ImageEnhance.Contrast(Image.blend(base, overlay, 0.25)).enhance(1.15)
+            draw = ImageDraw.Draw(img)
+            margin = max(24, min(width, height) // 12)
+            draw.rectangle([margin, margin, width - margin, height - margin], outline=(235, 235, 235), width=2)
+            draw.text((margin + 16, margin + 16), (prompt or "Reference Preview")[:64], fill=(245, 245, 245))
+            draw.text((margin + 16, height - margin - 28), f"{width} x {height} (flux2-ref preview)", fill=(200, 200, 200))
+            return SimpleNamespace(images=[img])
+
         img = Image.new("RGB", (width, height), (14, 14, 14))
         draw = ImageDraw.Draw(img)
         step = max(32, min(width, height) // 16)
@@ -208,29 +187,6 @@ def _create_mock_pipeline():
         return SimpleNamespace(images=[img])
 
     return mock_pipe
-
-
-def _create_mock_img2img_pipeline():
-    """Return a lightweight Pillow img2img mock pipeline when MOCK_MODEL=1."""
-    from types import SimpleNamespace
-    from PIL import Image, ImageDraw, ImageEnhance
-
-    def mock_img2img(prompt="", image=None, strength=0.55, **_kwargs):
-        base = image.convert("RGB") if image is not None else Image.new("RGB", (512, 512), (24, 24, 24))
-        w, h = base.size
-        overlay = Image.new("RGB", (w, h), (18, 18, 18))
-        draw = ImageDraw.Draw(overlay)
-        margin = max(16, min(w, h) // 14)
-        draw.rectangle([margin, margin, w - margin, h - margin], outline=(235, 235, 235), width=2)
-        alpha = max(0.05, min(0.95, float(strength)))
-        blended = Image.blend(base, overlay, alpha * 0.45)
-        blended = ImageEnhance.Contrast(blended).enhance(1.0 + alpha * 0.25)
-        bdraw = ImageDraw.Draw(blended)
-        bdraw.text((margin + 12, margin + 12), (prompt or "Img2Img Preview")[:64], fill=(245, 245, 245))
-        bdraw.text((margin + 12, h - margin - 24), f"{w}x{h} strength={alpha:.2f} (preview)", fill=(200, 200, 200))
-        return SimpleNamespace(images=[blended])
-
-    return mock_img2img
 
 
 def load_model():
@@ -263,34 +219,19 @@ def load_model():
         _set(message="Loading the model into memory...", dtype=dtype_name)
 
         if os.path.isfile(target) and target.lower().endswith(".safetensors"):
-            lower_name = os.path.basename(target).lower()
-            if "sdxl" in lower_name or "sd_xl" in lower_name:
-                from diffusers import StableDiffusionXLPipeline
-
-                _set(message="Loading SDXL .safetensors checkpoint...", dtype=dtype_name)
-                pipe = StableDiffusionXLPipeline.from_single_file(
-                    target,
-                    torch_dtype=dtype,
-                    use_safetensors=True,
-                )
-                try:
-                    pipe.enable_attention_slicing()
-                except Exception:
-                    pass
-            else:
-                base_folder = _download_hf_repo(config.BASE_MODEL_REPO)
-                _set(message="Loading .safetensors transformer weights...", dtype=dtype_name)
-                transformer = Flux2Transformer2DModel.from_single_file(
-                    target,
-                    config=base_folder,
-                    subfolder="transformer",
-                    dtype=dtype,
-                )
-                pipe = Flux2KleinPipeline.from_pretrained(
-                    base_folder,
-                    transformer=transformer,
-                    dtype=dtype,
-                )
+            base_folder = _download_hf_repo(config.BASE_MODEL_REPO)
+            _set(message="Loading .safetensors transformer weights...", dtype=dtype_name)
+            transformer = Flux2Transformer2DModel.from_single_file(
+                target,
+                config=base_folder,
+                subfolder="transformer",
+                dtype=dtype,
+            )
+            pipe = Flux2KleinPipeline.from_pretrained(
+                base_folder,
+                transformer=transformer,
+                dtype=dtype,
+            )
         else:
             pipe = Flux2KleinPipeline.from_pretrained(target, dtype=dtype)
 
@@ -317,8 +258,6 @@ def unload_model():
     """Free the GPU memory (for example before training or switching models)."""
     with _lock:
         _state["pipe"] = None
-        _img2img_cache["source_id"] = None
-        _img2img_cache["pipe"] = None
         _set(status="idle", message="Unloaded", lora=False, lora_path="", device="", offload="")
     gc.collect()
     try:

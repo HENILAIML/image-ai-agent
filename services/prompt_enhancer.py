@@ -1,4 +1,4 @@
-"""Deterministic template-based prompt enhancement staying within SDXL's ~77 CLIP token budget."""
+"""Deterministic template-based prompt enhancement staying within a concise token budget for Flux.2 Klein."""
 from __future__ import annotations
 
 import re
