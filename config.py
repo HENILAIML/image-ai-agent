@@ -114,3 +114,32 @@ MOCK_MODEL = os.environ.get("MOCK_MODEL", "0").lower() in ("1", "true", "yes")
 # Vision model used to convert reference images into descriptive prompts (set "none" to use pixel analysis only)
 CAPTION_MODEL = os.environ.get("CAPTION_MODEL", "Salesforce/blip-image-captioning-base")
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "15"))
+
+# Reference image upload, SmolVLM analysis, prompt enhancement & img2img settings
+MAX_REF_UPLOAD_MB = int(os.environ.get("MAX_REF_UPLOAD_MB", "5"))
+MAX_REF_IMAGE_DIM = int(os.environ.get("MAX_REF_IMAGE_DIM", "4096"))
+ALLOWED_REF_EXTENSIONS = ("jpg", "jpeg", "png", "webp")
+_DEFAULT_REF_UPLOAD_DIR = OUTPUT_DIR / "uploads" / "reference"
+REF_UPLOAD_DIR = Path(os.environ.get("REF_UPLOAD_DIR", _DEFAULT_REF_UPLOAD_DIR))
+REF_UPLOAD_TTL_SECONDS = int(os.environ.get("REF_UPLOAD_TTL_SECONDS", str(24 * 3600)))
+
+
+def get_ref_upload_dir() -> Path:
+    """Return reference upload directory, respecting dynamic OUTPUT_DIR or REF_UPLOAD_DIR overrides."""
+    env_dir = (os.environ.get("REF_UPLOAD_DIR") or "").strip()
+    if env_dir:
+        return Path(env_dir)
+    if REF_UPLOAD_DIR != _DEFAULT_REF_UPLOAD_DIR:
+        return REF_UPLOAD_DIR
+    return OUTPUT_DIR / "uploads" / "reference"
+
+SMOLVLM_MODEL_ID = os.environ.get("SMOLVLM_MODEL_ID", "HuggingFaceTB/SmolVLM-500M-Instruct")
+SMOLVLM_MAX_IMAGE_SIDE = int(os.environ.get("SMOLVLM_MAX_IMAGE_SIDE", "512"))
+SMOLVLM_MAX_NEW_TOKENS = int(os.environ.get("SMOLVLM_MAX_NEW_TOKENS", "260"))
+SMOLVLM_TIMEOUT_SECONDS = int(os.environ.get("SMOLVLM_TIMEOUT_SECONDS", "120"))
+SMOLVLM_UNLOAD_AFTER_USE = os.environ.get("SMOLVLM_UNLOAD_AFTER_USE", "0").lower() in ("1", "true", "yes")
+SMOLVLM_OFFLINE_ONLY = os.environ.get("SMOLVLM_OFFLINE_ONLY", "0").lower() in ("1", "true", "yes")
+
+ENHANCED_PROMPT_MAX_WORDS = int(os.environ.get("ENHANCED_PROMPT_MAX_WORDS", "65"))
+DEFAULT_REF_STRENGTH = float(os.environ.get("DEFAULT_REF_STRENGTH", "0.55"))
+DEFAULT_CPU_IMG_SIZE = int(os.environ.get("DEFAULT_CPU_IMG_SIZE", "512"))
