@@ -6,6 +6,7 @@ import threading
 import time
 
 import config
+from utils.device import get_device_and_dtype
 
 # Hugging Face downloads fail on some hosts (Kaggle) with the new Xet backend. Turn it off.
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
@@ -46,18 +47,13 @@ def _set(**kw):
 
 def _resolve_dtype(torch, has_gpu):
     name = str(getattr(config, "DTYPE", "bfloat16")).lower()
-    if name == "float16":
+    if name == "float16" and has_gpu:
         return torch.float16, "float16"
     if name == "float32":
         return torch.float32, "float32"
-    if name == "auto":
-        if has_gpu and torch.cuda.is_bf16_supported():
-            return torch.bfloat16, "bfloat16"
-        if not has_gpu:
-            return torch.float32, "float32"
-        return torch.float16, "float16"
-    if not has_gpu:
-        return torch.float32, "float32"
+    if name == "auto" or not has_gpu:
+        _, dtype, dtype_name = get_device_and_dtype(prefer_bfloat16=True)
+        return dtype, dtype_name
     return torch.bfloat16, "bfloat16"
 
 

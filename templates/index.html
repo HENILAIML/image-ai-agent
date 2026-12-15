@@ -222,7 +222,13 @@
             <div class="ref-controls-card" id="ref-controls-card">
               <div class="ref-controls-top">
                 <button type="button" class="btn btn-outline btn-sm" id="enhance-prompt-btn">Enhance Prompt</button>
-                <span class="muted ref-control-label">Flux.2 Klein reference conditioning</span>
+                <div class="ref-strength-wrap">
+                  <label for="strength-slider" class="ref-control-label">
+                    Reference Strength: <strong id="strength-value">0.55</strong>
+                    <span class="muted">(lower = closer to reference)</span>
+                  </label>
+                  <input type="range" id="strength-slider" min="0.10" max="0.95" step="0.05" value="0.55">
+                </div>
                 <div class="ref-size-pills" role="group" aria-label="Reference output size">
                   <button type="button" class="btn btn-outline btn-sm ref-size-pill active" data-size="512">512px (CPU)</button>
                   <button type="button" class="btn btn-outline btn-sm ref-size-pill" data-size="1024">1024px</button>

@@ -16,6 +16,7 @@ from werkzeug.utils import secure_filename
 import config
 
 logger = logging.getLogger(__name__)
+Image.MAX_IMAGE_PIXELS = config.MAX_IMAGE_PIXELS
 
 _UUID_HEX_RE = re.compile(r"^[a-f0-9]{32}$")
 _PIL_FORMAT_TO_EXT = {
@@ -97,11 +98,14 @@ def save_reference_upload(file_storage: FileStorage | None, username: str) -> di
             status_code=413,
         )
 
-    # First pass: verify file integrity with Pillow (catches corrupt / spoofed files)
+    # First pass: verify file integrity with Pillow (catches corrupt / spoofed files & decompression bombs)
+    Image.MAX_IMAGE_PIXELS = config.MAX_IMAGE_PIXELS
     try:
         with Image.open(BytesIO(raw)) as probe:
             detected_format = (probe.format or "").upper()
             probe.verify()
+    except Image.DecompressionBombError as exc:
+        raise UploadValidationError("Image exceeds safe pixel decompression limit.", status_code=400) from exc
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
         raise UploadValidationError("Invalid or corrupted image file.", status_code=400) from exc
 
@@ -128,6 +132,8 @@ def save_reference_upload(file_storage: FileStorage | None, username: str) -> di
             rgb_image = oriented.convert("RGB")
     except UploadValidationError:
         raise
+    except Image.DecompressionBombError as exc:
+        raise UploadValidationError("Image exceeds safe pixel decompression limit.", status_code=400) from exc
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
         raise UploadValidationError("Could not decode image pixels.", status_code=400) from exc
 

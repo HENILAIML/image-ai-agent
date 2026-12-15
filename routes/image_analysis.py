@@ -13,6 +13,7 @@ from services.image_analyzer import (
     AnalyzerTimeoutError,
     analyze_image,
 )
+from services.inference_lock import JobBusyError
 from services.prompt_enhancer import enhance_prompt
 from services.upload_store import (
     UploadValidationError,
@@ -95,6 +96,8 @@ def analyze_reference_image():
     try:
         result = analyze_image(img_path)
         return jsonify(result), 200
+    except JobBusyError as exc:
+        return jsonify({"error": str(exc)}), 429
     except AnalyzerLoadError as exc:
         return jsonify({"error": str(exc)}), 503
     except AnalyzerTimeoutError as exc:
@@ -135,6 +138,8 @@ def enhance_reference_prompt():
         _, img_path = found
         try:
             analysis = analyze_image(img_path)["analysis"]
+        except JobBusyError as exc:
+            return jsonify({"error": str(exc)}), 429
         except AnalyzerLoadError as exc:
             return jsonify({"error": str(exc)}), 503
         except AnalyzerTimeoutError as exc:

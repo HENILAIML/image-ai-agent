@@ -22,7 +22,8 @@ from typing import Any
 from PIL import Image
 
 import config
-from services.inference_lock import INFERENCE_LOCK
+from services.inference_lock import JobBusyError, acquire_job_lock
+from utils.device import get_device_and_dtype, get_vram_gb, get_vram_policy
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,8 @@ _state: dict[str, Any] = {
     "processor": None,
     "model": None,
     "model_id": None,
+    "device": "cpu",
+    "dtype_name": "float32",
 }
 
 
@@ -82,41 +85,67 @@ def _get_vision_model_cls():
     return cls
 
 
-def _load_from_pretrained(model_id: str, local_files_only: bool):
+def _load_from_pretrained(model_id: str, local_files_only: bool, device: str | None = None, dtype=None):
     import torch
     from transformers import AutoProcessor
+
+    target_device = device
+    target_dtype = dtype
+    if target_device is None or target_dtype is None:
+        target_device, target_dtype, _ = get_device_and_dtype(prefer_bfloat16=True)
 
     model_cls = _get_vision_model_cls()
     processor = AutoProcessor.from_pretrained(model_id, local_files_only=local_files_only)
     try:
         model = model_cls.from_pretrained(
             model_id,
-            dtype=torch.float32,
+            dtype=target_dtype,
             low_cpu_mem_usage=True,
             local_files_only=local_files_only,
         )
     except TypeError:
         model = model_cls.from_pretrained(
             model_id,
-            torch_dtype=torch.float32,
+            torch_dtype=target_dtype,
             low_cpu_mem_usage=True,
             local_files_only=local_files_only,
         )
+    model.to(target_device)
     model.eval()
     return processor, model
 
 
-def _get_or_load_model():
+def _get_or_load_model(force_cpu: bool = False):
     """Thread-safe lazy singleton loader. Loads SmolVLM once and reuses it across requests."""
-    model_id = (config.SMOLVLM_MODEL_ID or "").strip() or "HuggingFaceTB/SmolVLM-500M-Instruct"
-    with _model_lock:
-        if _state["processor"] is not None and _state["model"] is not None and _state["model_id"] == model_id:
-            return _state["processor"], _state["model"]
+    import torch
 
-        logger.info("Loading SmolVLM analyzer model '%s' (CPU float32)...", model_id)
+    model_id = (config.SMOLVLM_MODEL_ID or "").strip() or "HuggingFaceTB/SmolVLM-500M-Instruct"
+    if force_cpu:
+        device, dtype, dtype_name = "cpu", torch.float32, "float32"
+    else:
+        device, dtype, dtype_name = get_device_and_dtype(prefer_bfloat16=True)
+
+    with _model_lock:
+        if (
+            _state["processor"] is not None
+            and _state["model"] is not None
+            and _state["model_id"] == model_id
+            and _state["device"] == device
+        ):
+            return _state["processor"], _state["model"], _state["device"]
+
+        if _state["model"] is not None and _state["device"] != device:
+            _state["processor"] = None
+            _state["model"] = None
+            gc.collect()
+
+        logger.info("Loading SmolVLM analyzer model '%s' (%s %s)...", model_id, device, dtype_name)
         started = time.perf_counter()
         try:
-            processor, model = _load_from_pretrained(model_id, local_files_only=True)
+            try:
+                processor, model = _load_from_pretrained(model_id, local_files_only=True, device=device, dtype=dtype)
+            except TypeError:
+                processor, model = _load_from_pretrained(model_id, local_files_only=True)
             logger.info("Loaded '%s' from local Hugging Face cache in %.2fs.", model_id, time.perf_counter() - started)
         except Exception as cache_exc:
             if config.SMOLVLM_OFFLINE_ONLY:
@@ -125,7 +154,10 @@ def _get_or_load_model():
                 ) from cache_exc
             logger.info("Local cache miss for '%s'; attempting download from Hugging Face Hub...", model_id)
             try:
-                processor, model = _load_from_pretrained(model_id, local_files_only=False)
+                try:
+                    processor, model = _load_from_pretrained(model_id, local_files_only=False, device=device, dtype=dtype)
+                except TypeError:
+                    processor, model = _load_from_pretrained(model_id, local_files_only=False)
                 logger.info("Downloaded and loaded '%s' in %.2fs.", model_id, time.perf_counter() - started)
             except Exception as dl_exc:
                 raise AnalyzerLoadError(
@@ -135,7 +167,26 @@ def _get_or_load_model():
         _state["processor"] = processor
         _state["model"] = model
         _state["model_id"] = model_id
-        return processor, model
+        _state["device"] = device
+        _state["dtype_name"] = dtype_name
+        return processor, model, device
+
+
+def should_unload_after_use() -> bool:
+    """Return True if SmolVLM should unload after inference based on config and VRAM policy."""
+    cfg = config.SMOLVLM_UNLOAD_AFTER_USE
+    if isinstance(cfg, bool):
+        return cfg
+    raw = str(cfg or "auto").strip().lower()
+    if raw in ("1", "true", "yes"):
+        return True
+    if raw in ("0", "false", "no"):
+        return False
+    # "auto": unload when CUDA VRAM < 12 GB; keep resident on CPU unless explicit
+    vram_gb = get_vram_gb()
+    if vram_gb > 0:
+        return get_vram_policy(vram_gb) != "coexist"
+    return False
 
 
 def is_loaded() -> bool:
@@ -145,14 +196,23 @@ def is_loaded() -> bool:
 
 
 def unload_analyzer() -> None:
-    """Unload SmolVLM from memory to free RAM for diffusion generation."""
+    """Unload SmolVLM from memory to free RAM/VRAM."""
     with _model_lock:
         was_loaded = _state["model"] is not None or _state["processor"] is not None
         _state["processor"] = None
         _state["model"] = None
         _state["model_id"] = None
+        _state["device"] = "cpu"
+        _state["dtype_name"] = "float32"
     if was_loaded:
         gc.collect()
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
         logger.info("Unloaded SmolVLM analyzer from memory.")
 
 
@@ -291,12 +351,13 @@ def parse_analysis_response(raw_text: str) -> dict[str, Any]:
     return _normalize_analysis_dict(extracted, fallback_text=cleaned)
 
 
-def _run_smolvlm_inference(image: Image.Image) -> str:
+def _run_smolvlm_inference(image: Image.Image, force_cpu: bool = False) -> str:
     import torch
     from transformers import StoppingCriteria, StoppingCriteriaList
 
-    processor, model = _get_or_load_model()
-    prepared = prepare_image_for_analysis(image)
+    processor, model, device = _get_or_load_model(force_cpu=force_cpu)
+    max_side = config.SMOLVLM_MAX_IMAGE_SIDE_GPU if device == "cuda" else config.SMOLVLM_MAX_IMAGE_SIDE
+    prepared = prepare_image_for_analysis(image, max_side=max_side)
 
     messages = [
         {
@@ -309,7 +370,7 @@ def _run_smolvlm_inference(image: Image.Image) -> str:
     ]
     prompt_text = processor.apply_chat_template(messages, add_generation_prompt=True)
     inputs = processor(text=prompt_text, images=[prepared], return_tensors="pt")
-    inputs = {k: v.to("cpu") if hasattr(v, "to") else v for k, v in inputs.items()}
+    inputs = {k: v.to(device) if hasattr(v, "to") else v for k, v in inputs.items()}
 
     timeout_sec = max(5.0, float(config.SMOLVLM_TIMEOUT_SECONDS))
     deadline = time.monotonic() + timeout_sec
@@ -338,7 +399,7 @@ def _run_smolvlm_inference(image: Image.Image) -> str:
 
     if stopper.timed_out:
         raise AnalyzerTimeoutError(
-            f"Image analysis timed out after {config.SMOLVLM_TIMEOUT_SECONDS} seconds on CPU."
+            f"Image analysis timed out after {config.SMOLVLM_TIMEOUT_SECONDS} seconds."
         )
 
     if generated_ids.shape[1] > prompt_len:
@@ -350,20 +411,27 @@ def _run_smolvlm_inference(image: Image.Image) -> str:
 
 def analyze_image(image_path) -> dict[str, Any]:
     """Analyze an image file with SmolVLM and return {analysis, elapsed_seconds}."""
+    import torch
+
     started = time.perf_counter()
     with Image.open(image_path) as img:
         rgb_image = img.convert("RGB")
 
-    with INFERENCE_LOCK:
+    with acquire_job_lock():
         try:
-            raw_text = _run_smolvlm_inference(rgb_image)
-        except (AnalyzerLoadError, AnalyzerTimeoutError):
+            try:
+                raw_text = _run_smolvlm_inference(rgb_image, force_cpu=False)
+            except torch.cuda.OutOfMemoryError:
+                logger.warning("CUDA OOM during SmolVLM analysis; freeing VRAM and retrying on CPU...")
+                unload_analyzer()
+                raw_text = _run_smolvlm_inference(rgb_image, force_cpu=True)
+        except (AnalyzerLoadError, AnalyzerTimeoutError, JobBusyError):
             raise
         except Exception as exc:
             logger.exception("SmolVLM inference failed")
             raise AnalyzerInferenceError(f"Image analysis failed: {exc}") from exc
         finally:
-            if config.SMOLVLM_UNLOAD_AFTER_USE:
+            if should_unload_after_use():
                 unload_analyzer()
 
     analysis = parse_analysis_response(raw_text)

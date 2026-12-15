@@ -201,6 +201,9 @@ def test_phase2_analyze_singleton_and_robust_json_parsing(authed_client, monkeyp
             ]
 
     class _FakeModel:
+        def to(self, device):
+            return self
+
         def eval(self):
             return self
 
@@ -208,7 +211,7 @@ def test_phase2_analyze_singleton_and_robust_json_parsing(authed_client, monkeyp
             import torch
             return torch.tensor([[1, 2, 3, 10, 11]])
 
-    def _fake_load(model_id, local_files_only=True):
+    def _fake_load(model_id, local_files_only=True, device=None, dtype=None):
         load_calls["count"] += 1
         return _FakeProcessor(), _FakeModel()
 
@@ -248,9 +251,9 @@ def test_phase2_analyze_singleton_and_robust_json_parsing(authed_client, monkeyp
         assert key in fallback
 
     # Timeout & load failure mapping
-    monkeypatch.setattr(image_analyzer, "_run_smolvlm_inference", lambda _img: (_ for _ in ()).throw(image_analyzer.AnalyzerTimeoutError("timed out")))
+    monkeypatch.setattr(image_analyzer, "_run_smolvlm_inference", lambda _img, force_cpu=False: (_ for _ in ()).throw(image_analyzer.AnalyzerTimeoutError("timed out")))
     assert authed_client.post("/api/image-analysis/analyze", json={"image_id": image_id}).status_code == 504
-    monkeypatch.setattr(image_analyzer, "_run_smolvlm_inference", lambda _img: (_ for _ in ()).throw(image_analyzer.AnalyzerLoadError("missing offline")))
+    monkeypatch.setattr(image_analyzer, "_run_smolvlm_inference", lambda _img, force_cpu=False: (_ for _ in ()).throw(image_analyzer.AnalyzerLoadError("missing offline")))
     assert authed_client.post("/api/image-analysis/analyze", json={"image_id": image_id}).status_code == 503
     image_analyzer.unload_analyzer()
 
@@ -511,3 +514,55 @@ def test_phase6_live_http_reference_workflow_and_regressions(tmp_path):
             proc.wait(timeout=5)
         except Exception:
             proc.kill()
+
+
+def test_module_a_cross_user_isolation_and_nonblocking_busy_lock(authed_client, monkeypatch):
+    from services.inference_lock import INFERENCE_LOCK
+
+    # User A uploads an image
+    up = authed_client.post(
+        "/api/image-analysis/upload",
+        data={"image": (BytesIO(_make_image_bytes("PNG", (200, 150))), "private.png")},
+        content_type="multipart/form-data",
+    )
+    assert up.status_code == 201
+    image_id = up.get_json()["image_id"]
+
+    # Busy lock returns 429 immediately (non-blocking) for generate, analyze, and generate-with-reference
+    assert INFERENCE_LOCK.acquire(blocking=False)
+    try:
+        t0 = time.perf_counter()
+        r_gen = authed_client.post("/api/generate", json={"prompt": "studio cube"})
+        r_ana = authed_client.post("/api/image-analysis/analyze", json={"image_id": image_id})
+        r_ref = authed_client.post(
+            "/api/image-generation/generate-with-reference",
+            json={"image_id": image_id, "final_prompt": "studio cube"},
+        )
+        elapsed = time.perf_counter() - t0
+        assert r_gen.status_code == 429
+        assert r_ana.status_code == 429
+        assert r_ref.status_code == 429
+        assert "Another job is running" in r_gen.get_json()["error"]
+        assert elapsed < 1.0
+    finally:
+        INFERENCE_LOCK.release()
+
+    # Log out and register User B; User B must be denied access to User A's image_id
+    authed_client.post("/api/logout")
+    assert authed_client.post("/api/register", json={"username": "otheruser", "password": "secret123"}).status_code == 201
+
+    assert authed_client.get(f"/api/image-analysis/uploads/{image_id}").status_code == 404
+    assert authed_client.post("/api/image-analysis/analyze", json={"image_id": image_id}).status_code == 404
+    assert authed_client.post("/api/image-generation/generate-with-reference", json={"image_id": image_id, "final_prompt": "steal"}).status_code == 404
+    assert authed_client.delete(f"/api/image-analysis/{image_id}").status_code == 404
+
+    # Decompression bomb guard check
+    monkeypatch.setattr(config, "MAX_IMAGE_PIXELS", 10_000)
+    bomb_bytes = _make_image_bytes("PNG", (200, 200))  # 40,000 pixels > 10,000
+    r_bomb = authed_client.post(
+        "/api/image-analysis/upload",
+        data={"image": (BytesIO(bomb_bytes), "bomb.png")},
+        content_type="multipart/form-data",
+    )
+    assert r_bomb.status_code == 400
+    assert "decompression limit" in r_bomb.get_json()["error"].lower()

@@ -118,6 +118,7 @@ MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "15"))
 # Reference image upload, SmolVLM analysis, prompt enhancement & reference generation settings
 MAX_REF_UPLOAD_MB = int(os.environ.get("MAX_REF_UPLOAD_MB", "5"))
 MAX_REF_IMAGE_DIM = int(os.environ.get("MAX_REF_IMAGE_DIM", "4096"))
+MAX_IMAGE_PIXELS = int(os.environ.get("MAX_IMAGE_PIXELS", str(32_000_000)))
 ALLOWED_REF_EXTENSIONS = ("jpg", "jpeg", "png", "webp")
 _DEFAULT_REF_UPLOAD_DIR = OUTPUT_DIR / "uploads" / "reference"
 REF_UPLOAD_DIR = Path(os.environ.get("REF_UPLOAD_DIR", _DEFAULT_REF_UPLOAD_DIR))
@@ -135,10 +136,12 @@ def get_ref_upload_dir() -> Path:
 
 SMOLVLM_MODEL_ID = os.environ.get("SMOLVLM_MODEL_ID", "HuggingFaceTB/SmolVLM-500M-Instruct")
 SMOLVLM_MAX_IMAGE_SIDE = int(os.environ.get("SMOLVLM_MAX_IMAGE_SIDE", "512"))
+SMOLVLM_MAX_IMAGE_SIDE_GPU = int(os.environ.get("SMOLVLM_MAX_IMAGE_SIDE_GPU", "1024"))
 SMOLVLM_MAX_NEW_TOKENS = int(os.environ.get("SMOLVLM_MAX_NEW_TOKENS", "260"))
 SMOLVLM_TIMEOUT_SECONDS = int(os.environ.get("SMOLVLM_TIMEOUT_SECONDS", "120"))
-SMOLVLM_UNLOAD_AFTER_USE = os.environ.get("SMOLVLM_UNLOAD_AFTER_USE", "0").lower() in ("1", "true", "yes")
+SMOLVLM_UNLOAD_AFTER_USE = os.environ.get("SMOLVLM_UNLOAD_AFTER_USE", "auto").strip().lower()
 SMOLVLM_OFFLINE_ONLY = os.environ.get("SMOLVLM_OFFLINE_ONLY", "0").lower() in ("1", "true", "yes")
 
 ENHANCED_PROMPT_MAX_WORDS = int(os.environ.get("ENHANCED_PROMPT_MAX_WORDS", "65"))
+DEFAULT_REF_STRENGTH = float(os.environ.get("DEFAULT_REF_STRENGTH", "0.55"))
 DEFAULT_CPU_IMG_SIZE = int(os.environ.get("DEFAULT_CPU_IMG_SIZE", "512"))

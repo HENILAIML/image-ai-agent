@@ -17,6 +17,7 @@ import model_loader
 from generator import delete_image, generate_image, read_history, read_prompts, user_owns_file
 from routes.image_analysis import image_analysis_bp
 from routes.image_generation import image_generation_bp
+from services.inference_lock import JobBusyError
 from services.upload_store import cleanup_stale_uploads
 from vision_prompt import extract_embedded_image
 
@@ -217,6 +218,8 @@ def generate():
         return jsonify({"error": "The model is still loading. Wait a moment and try again."}), 503
     try:
         record = generate_image(prompt, username=g.current_user, reference_image=ref_image)
+    except JobBusyError as e:
+        return jsonify({"error": str(e)}), 429
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:

@@ -11,12 +11,12 @@ from PIL import Image
 import config
 import db
 import model_loader
-from services.inference_lock import INFERENCE_LOCK
+from services.inference_lock import INFERENCE_LOCK, JobBusyError, acquire_job_lock
 from sizing import choose_size, fit_size
 from vision_prompt import extract_embedded_image, organize_prompt
 
 logger = logging.getLogger(__name__)
-_gen_lock = INFERENCE_LOCK        # serialized with SmolVLM analysis on 8 GB RAM / single GPU
+_gen_lock = INFERENCE_LOCK        # serialized with SmolVLM analysis and OCR on shared lock
 
 
 def generate_image(prompt: str = "", username: str = "default", reference_image=None):
@@ -38,7 +38,7 @@ def generate_image(prompt: str = "", username: str = "default", reference_image=
     width, height = choose_size(size_hint)
     seed = random.randint(0, 2**31 - 1)
 
-    with _gen_lock:
+    with acquire_job_lock():
         if config.MOCK_MODEL:
             image = pipe(
                 prompt=final_prompt,
@@ -71,7 +71,7 @@ def generate_image(prompt: str = "", username: str = "default", reference_image=
                     width, height = fit_size(width, height, int(width * height * 0.7))
             else:
                 raise RuntimeError(
-                    "GPU out of memory even at a small size. Restart the app and try again."
+                    "GPU out of memory even at a small size. Free VRAM or retry at a smaller size."
                 ) from last_error
 
     ts = int(time.time())
@@ -103,12 +103,13 @@ def generate_image_with_reference(
     image_id: str,
     final_prompt: str,
     original_prompt: str = "",
+    strength: float | None = None,
     width: int | None = None,
     height: int | None = None,
     steps: int | None = None,
     username: str = "default",
 ) -> dict:
-    """Run reference-conditioned generation through the already-loaded Flux.2 Klein pipeline."""
+    """Run reference-conditioned generation through the already-loaded Flux.2 Klein (or SDXL img2img) pipeline."""
     pipe = model_loader.get_pipeline()
     if pipe is None:
         raise RuntimeError("The model is not loaded yet.")
@@ -116,6 +117,10 @@ def generate_image_with_reference(
     clean_final = (final_prompt or "").strip() or (original_prompt or "").strip()
     if not clean_final:
         raise ValueError("A prompt is required for reference generation.")
+
+    ref_strength = config.DEFAULT_REF_STRENGTH if strength is None else float(strength)
+    if not (0.05 <= ref_strength <= 1.0):
+        raise ValueError("strength must be between 0.05 and 1.0.")
 
     default_w, default_h = config.DEFAULT_SIZE
     req_w = int(width) if width is not None else default_w
@@ -133,18 +138,27 @@ def generate_image_with_reference(
         ref_resized = ref_rgb.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
     seed = random.randint(0, 2**31 - 1)
-    with _gen_lock:
+    with acquire_job_lock():
         if config.MOCK_MODEL:
             image = pipe(
                 prompt=clean_final,
                 image=ref_resized,
+                strength=ref_strength,
                 width=target_w,
                 height=target_h,
                 num_inference_steps=num_steps,
                 guidance_scale=config.GUIDANCE,
             ).images[0]
         else:
+            import math
             import torch
+
+            is_sdxl = hasattr(pipe, "unet") and hasattr(pipe, "text_encoder_2")
+            run_pipe = pipe
+            if is_sdxl:
+                from diffusers import StableDiffusionXLImg2ImgPipeline
+
+                run_pipe = StableDiffusionXLImg2ImgPipeline.from_pipe(pipe)
 
             last_error = None
             cur_w, cur_h = target_w, target_h
@@ -154,15 +168,28 @@ def generate_image_with_reference(
                     gc.collect()
                     if torch.cuda.is_available():
                         torch.cuda.empty_cache()
-                    image = pipe(
-                        prompt=clean_final,
-                        image=cur_ref,
-                        width=cur_w,
-                        height=cur_h,
-                        num_inference_steps=num_steps,
-                        guidance_scale=config.GUIDANCE,
-                        generator=torch.Generator("cpu").manual_seed(seed),
-                    ).images[0]
+                    if is_sdxl:
+                        effective_steps = max(num_steps, math.ceil(1.0 / ref_strength))
+                        image = run_pipe(
+                            prompt=clean_final,
+                            image=cur_ref,
+                            strength=ref_strength,
+                            num_inference_steps=effective_steps,
+                            guidance_scale=config.GUIDANCE,
+                            original_size=(cur_w, cur_h),
+                            target_size=(cur_w, cur_h),
+                            generator=torch.Generator("cpu").manual_seed(seed),
+                        ).images[0]
+                    else:
+                        image = run_pipe(
+                            prompt=clean_final,
+                            image=cur_ref,
+                            width=cur_w,
+                            height=cur_h,
+                            num_inference_steps=num_steps,
+                            guidance_scale=config.GUIDANCE,
+                            generator=torch.Generator("cpu").manual_seed(seed),
+                        ).images[0]
                     target_w, target_h = cur_w, cur_h
                     break
                 except torch.cuda.OutOfMemoryError as e:
@@ -173,7 +200,7 @@ def generate_image_with_reference(
                     cur_ref = ref_rgb.resize((cur_w, cur_h), Image.Resampling.LANCZOS)
             else:
                 raise RuntimeError(
-                    "GPU out of memory even at a small size. Restart the app and try again."
+                    "GPU out of memory even at a small size. Free VRAM or retry at a smaller size."
                 ) from last_error
 
     ts = int(time.time())
@@ -189,10 +216,10 @@ def generate_image_with_reference(
         "original_prompt": clean_original,
         "enhanced_prompt": clean_final,
         "user_prompt": clean_original,
-        "image_prompt": f"ref:{image_id}",
+        "image_prompt": f"ref:{image_id} (strength={ref_strength:.2f})",
         "mode": "reference",
         "reference_image_id": image_id,
-        "strength": None,
+        "strength": round(ref_strength, 3),
         "width": target_w,
         "height": target_h,
         "seed": seed,
@@ -203,11 +230,12 @@ def generate_image_with_reference(
     db.save_image_and_prompt(record, config.PROMPT_LIMIT)
     record.pop("user_key", None)
     logger.info(
-        "Generated Flux2 reference file=%s (%dx%d, steps=%d) for user=%s",
+        "Generated reference file=%s (%dx%d, steps=%d, strength=%.2f) for user=%s",
         name,
         target_w,
         target_h,
         num_steps,
+        ref_strength,
         user_key,
     )
     return record

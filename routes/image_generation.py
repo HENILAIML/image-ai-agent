@@ -8,6 +8,7 @@ from flask import Blueprint, g, jsonify, request
 import auth
 import model_loader
 from generator import generate_image_with_reference
+from services.inference_lock import JobBusyError
 from services.upload_store import UploadValidationError, get_reference_image
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,14 @@ def generate_with_reference_route():
         return jsonify({"error": "final_prompt or original_prompt is required."}), 400
     if len(effective_prompt) > 4000 or len(original_prompt) > 4000:
         return jsonify({"error": "The prompt is too long. Keep it under 4000 characters."}), 400
+
+    raw_strength = data.get("strength")
+    strength = None
+    if raw_strength is not None and raw_strength != "":
+        try:
+            strength = float(raw_strength)
+        except (TypeError, ValueError):
+            return jsonify({"error": "strength must be a number between 0.05 and 1.0."}), 400
 
     def _parse_opt_int(val, name: str):
         if val is None or val == "":
@@ -67,12 +76,15 @@ def generate_with_reference_route():
             image_id=image_id,
             final_prompt=effective_prompt,
             original_prompt=original_prompt,
+            strength=strength,
             width=width,
             height=height,
             steps=steps,
             username=g.current_user,
         )
         return jsonify(record), 200
+    except JobBusyError as exc:
+        return jsonify({"error": str(exc)}), 429
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except RuntimeError as exc:

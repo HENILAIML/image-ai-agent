@@ -945,9 +945,22 @@ a:focus-visible {
   flex-wrap: wrap;
 }
 
+.ref-strength-wrap {
+  flex: 1;
+  min-width: 190px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
 .ref-control-label {
   font-size: 0.78rem;
   color: #d4d4d4;
+}
+
+.ref-strength-wrap input[type="range"] {
+  width: 100%;
+  accent-color: #ffffff;
 }
 
 .ref-size-pills {
