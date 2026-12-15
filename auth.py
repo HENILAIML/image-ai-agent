@@ -243,15 +243,54 @@ def _extract_bearer_token() -> str | None:
 
 
 def get_current_user() -> str | None:
-    """Return the authenticated username from session cookie or Bearer token."""
-    user = session.get("username")
-    if user:
-        return user
+    """Return the authenticated username from Bearer token (if sent) or session cookie."""
     token = _extract_bearer_token()
     if token:
         with _auth_lock:
             return _tokens.get(token)
+    user = session.get("username")
+    if user:
+        return user
     return None
+
+
+def is_admin_user(username: str | None) -> bool:
+    """Return True when the given username has server-side admin privileges."""
+    if not username:
+        return False
+    key = username.strip().lower()
+    if key in config.RAG_ADMIN_USERS:
+        return True
+    record = db.get_user_by_username(key)
+    return bool(record and record.get("is_admin"))
+
+
+def ensure_admin_user() -> None:
+    """Ensure the configured ADMIN_USERNAME exists with server-side admin rights."""
+    uname = (config.ADMIN_USERNAME or "").strip()
+    if not uname:
+        return
+    ukey = uname.lower()
+    existing = db.get_user_by_username(ukey)
+    pwd = (config.ADMIN_PASSWORD or "").strip()
+    if existing is None:
+        if not pwd:
+            return
+        db.create_user(
+            username_key=ukey,
+            username=uname,
+            password_hash=generate_password_hash(pwd),
+            auth_provider="local",
+            created_at=int(time.time()),
+            is_admin=True,
+        )
+        return
+
+    new_hash = None
+    if pwd and (not existing.get("password_hash") or not check_password_hash(existing["password_hash"], pwd)):
+        new_hash = generate_password_hash(pwd)
+    if not existing.get("is_admin") or new_hash is not None:
+        db.set_user_admin(ukey, True, password_hash=new_hash)
 
 
 def login_required(fn):
@@ -261,6 +300,20 @@ def login_required(fn):
         user = get_current_user()
         if not user:
             return jsonify({"error": "Authentication required."}), 401
+        g.current_user = user
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def admin_required(fn):
+    """Require an authenticated admin user (401 unauthenticated, 403 non-admin)."""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        user = get_current_user()
+        if not user:
+            return jsonify({"error": "Authentication required."}), 401
+        if not is_admin_user(user):
+            return jsonify({"error": "Admin privileges required."}), 403
         g.current_user = user
         return fn(*args, **kwargs)
     return wrapper

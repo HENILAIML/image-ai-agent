@@ -145,3 +145,39 @@ SMOLVLM_OFFLINE_ONLY = os.environ.get("SMOLVLM_OFFLINE_ONLY", "0").lower() in ("
 ENHANCED_PROMPT_MAX_WORDS = int(os.environ.get("ENHANCED_PROMPT_MAX_WORDS", "65"))
 DEFAULT_REF_STRENGTH = float(os.environ.get("DEFAULT_REF_STRENGTH", "0.55"))
 DEFAULT_CPU_IMG_SIZE = int(os.environ.get("DEFAULT_CPU_IMG_SIZE", "512"))
+
+# Admin vs Members Dashboard & Local RAG Knowledge Assistant settings
+ADMIN_USERNAME = (os.environ.get("ADMIN_USERNAME") or "admin").strip()
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or ""
+ADMIN_DASHBOARD_PATH = (os.environ.get("ADMIN_DASHBOARD_PATH") or "/admin").strip() or "/admin"
+MEMBER_DASHBOARD_PATH = (os.environ.get("MEMBER_DASHBOARD_PATH") or "/member").strip() or "/member"
+RAG_ADMIN_USERS = {
+    u.strip().lower()
+    for u in (os.environ.get("RAG_ADMIN_USERS") or ADMIN_USERNAME).split(",")
+    if u.strip()
+}
+
+MAX_RAG_UPLOAD_MB = int(os.environ.get("MAX_RAG_UPLOAD_MB", "20"))
+MAX_RAG_PAGES = int(os.environ.get("MAX_RAG_PAGES", "100"))
+MAX_RAG_CHUNKS_PER_DOC = int(os.environ.get("MAX_RAG_CHUNKS_PER_DOC", "800"))
+MAX_RAG_DOCX_UNCOMPRESSED_MB = int(os.environ.get("MAX_RAG_DOCX_UNCOMPRESSED_MB", "50"))
+ALLOWED_RAG_EXTENSIONS = (".pdf", ".docx", ".txt", ".md")
+RAG_EMBEDDING_MODEL = (os.environ.get("RAG_EMBEDDING_MODEL") or "sentence-transformers/all-MiniLM-L6-v2").strip()
+RAG_LLM_MODEL = (os.environ.get("RAG_LLM_MODEL") or "").strip()
+RAG_CHUNK_TOKENS = int(os.environ.get("RAG_CHUNK_TOKENS", "200"))
+RAG_CHUNK_OVERLAP_TOKENS = int(os.environ.get("RAG_CHUNK_OVERLAP_TOKENS", "40"))
+RAG_TOP_K = int(os.environ.get("RAG_TOP_K", "5"))
+RAG_SIMILARITY_THRESHOLD = float(os.environ.get("RAG_SIMILARITY_THRESHOLD", "0.28"))
+RAG_MAX_CONTEXT_TOKENS = int(os.environ.get("RAG_MAX_CONTEXT_TOKENS", "1400"))
+RAG_MAX_QUESTION_CHARS = int(os.environ.get("RAG_MAX_QUESTION_CHARS", "1000"))
+RAG_CHAT_RATE_LIMIT = int(os.environ.get("RAG_CHAT_RATE_LIMIT", "30"))
+
+
+def get_rag_upload_dir() -> Path:
+    """Return private RAG document upload directory inside OUTPUT_DIR."""
+    return OUTPUT_DIR / "uploads" / "rag"
+
+
+def get_rag_index_dir() -> Path:
+    """Return private FAISS index directory inside OUTPUT_DIR."""
+    return OUTPUT_DIR / "rag_index"

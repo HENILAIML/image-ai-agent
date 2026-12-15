@@ -55,25 +55,34 @@ def test_ui_shell_assets_no_cdns_and_no_fake_modules(ui_client):
 
     # All real navigation & page containers exist
     for expected_id in (
+        "sidebar-toggle-btn",
+        "theme-toggle-btn",
         "nav-dashboard",
         "nav-create",
         "nav-analyze",
+        "nav-help",
         "nav-gallery",
+        "nav-rag-admin",
         "page-dashboard",
         "page-create",
         "page-analyze",
+        "page-help",
         "page-gallery",
+        "page-rag-admin",
         "toast-region",
         "shared.css",
         "shared.js",
     ):
         assert expected_id in html
 
-    # Zero CDN links or unimplemented fake module links
+    assert "id=\"page-heading\"" not in html
     assert "https://cdn" not in html.lower()
     assert "http://cdn" not in html.lower()
-    assert "rag-chat" not in html.lower()
     assert "video-gen" not in html.lower()
+
+    # Dedicated Admin & Member portal entry paths render cleanly
+    assert ui_client.get(config.ADMIN_DASHBOARD_PATH).status_code == 200
+    assert ui_client.get(config.MEMBER_DASHBOARD_PATH).status_code == 200
 
     # Static assets load cleanly with 200
     for asset in ("/static/style.css", "/static/shared.css", "/static/shared.js", "/static/app.js"):

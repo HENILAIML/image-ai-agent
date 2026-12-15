@@ -17,7 +17,8 @@ import model_loader
 from generator import delete_image, generate_image, read_history, read_prompts, user_owns_file
 from routes.image_analysis import image_analysis_bp
 from routes.image_generation import image_generation_bp
-from services import image_analyzer
+from routes.rag import rag_bp
+from services import image_analyzer, rag_index
 from services.inference_lock import INFERENCE_LOCK, JobBusyError
 from services.upload_store import cleanup_stale_uploads
 from utils.device import get_device_and_dtype, get_vram_gb
@@ -33,16 +34,18 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = config.SESSION_COOKIE_SECURE
-app.config["MAX_CONTENT_LENGTH"] = config.MAX_REF_UPLOAD_MB * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = max(config.MAX_REF_UPLOAD_MB, config.MAX_RAG_UPLOAD_MB) * 1024 * 1024
 
 
 @app.errorhandler(RequestEntityTooLarge)
 def handle_file_too_large(_exc):
-    return jsonify({"error": f"Uploaded file exceeds maximum size of {config.MAX_REF_UPLOAD_MB} MB."}), 413
+    limit_mb = max(config.MAX_REF_UPLOAD_MB, config.MAX_RAG_UPLOAD_MB)
+    return jsonify({"error": f"Uploaded file exceeds maximum size of {limit_mb} MB."}), 413
 
 
 app.register_blueprint(image_analysis_bp)
 app.register_blueprint(image_generation_bp)
+app.register_blueprint(rag_bp)
 
 
 def _ensure_secret_key():
@@ -52,12 +55,23 @@ def _ensure_secret_key():
 
 _ensure_secret_key()
 db.init_db(config.DATABASE_URL)
+auth.ensure_admin_user()
 cleanup_stale_uploads()
 
 
 @app.get("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", initial_view="")
+
+
+@app.get(config.ADMIN_DASHBOARD_PATH)
+def admin_dashboard_page():
+    return render_template("index.html", initial_view="rag-admin")
+
+
+@app.get(config.MEMBER_DASHBOARD_PATH)
+def member_dashboard_page():
+    return render_template("index.html", initial_view="help")
 
 
 @app.get("/health")
@@ -91,7 +105,7 @@ def register():
         return jsonify({"error": error}), 400
     session["username"] = username
     token = auth.issue_token(username)
-    return jsonify({"username": username, "token": token}), 201
+    return jsonify({"username": username, "token": token, "is_admin": False}), 201
 
 
 @app.post("/api/login")
@@ -104,7 +118,11 @@ def login():
         return jsonify({"error": "Invalid username or password."}), 401
     session["username"] = canonical
     token = auth.issue_token(canonical)
-    return jsonify({"username": canonical, "token": token})
+    return jsonify({
+        "username": canonical,
+        "token": token,
+        "is_admin": auth.is_admin_user(canonical),
+    })
 
 
 @app.get("/auth/google")
@@ -165,7 +183,15 @@ def logout():
 def me():
     if "csrf_token" not in session:
         session["csrf_token"] = secrets.token_urlsafe(24)
-    return jsonify({"username": g.current_user, "csrf_token": session["csrf_token"]})
+    return jsonify({
+        "username": g.current_user,
+        "is_admin": auth.is_admin_user(g.current_user),
+        "csrf_token": session["csrf_token"],
+        "dashboards": {
+            "admin": config.ADMIN_DASHBOARD_PATH,
+            "member": config.MEMBER_DASHBOARD_PATH,
+        },
+    })
 
 
 @app.get("/api/status")
@@ -188,6 +214,7 @@ def system_overview():
             "device": device,
             "dtype": dtype_name,
         },
+        "rag": rag_index.get_index_status(),
         "lock_busy": INFERENCE_LOCK.locked(),
         "vram_gb": get_vram_gb(),
     })

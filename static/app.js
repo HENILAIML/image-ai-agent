@@ -5,18 +5,29 @@
     token: localStorage.getItem("auth_token") || "",
     csrfToken: "",
     username: "",
+    isAdmin: false,
+    dashboards: { admin: "/admin", member: "/member" },
+    theme: localStorage.getItem("studio_theme") || "black",
+    sidebarCollapsed: localStorage.getItem("sidebar_collapsed") === "1",
     loggedIn: false,
     authMode: "login",
     route: "create",
     serverReady: false,
     statusPoller: null,
+    ragAdminPoller: null,
     generating: false,
     uploadingRef: false,
     analyzingRef: false,
     enhancingPrompt: false,
+    helpSending: false,
     genTimer: null,
     history: [],
     prompts: [],
+    ragDocs: [],
+    ragIndexStatus: null,
+    helpConversations: [],
+    helpActiveConvId: "",
+    helpMessages: [],
     systemOverview: null,
     referenceFile: null,
     referencePreviewUrl: "",
@@ -47,13 +58,17 @@
     workspaceShell: document.getElementById("workspace-shell"),
     sidebar: document.getElementById("sidebar"),
     sidebarBackdrop: document.getElementById("sidebar-backdrop"),
-    sidebarOpen: document.getElementById("sidebar-open"),
+    sidebarToggleBtn: document.getElementById("sidebar-toggle-btn"),
     sidebarClose: document.getElementById("sidebar-close"),
+    themeToggleBtn: document.getElementById("theme-toggle-btn"),
 
     navDashboard: document.getElementById("nav-dashboard"),
     navCreate: document.getElementById("nav-create"),
     navAnalyze: document.getElementById("nav-analyze"),
+    navHelp: document.getElementById("nav-help"),
     navGallery: document.getElementById("nav-gallery"),
+    navAdminGroup: document.getElementById("nav-admin-group"),
+    navRagAdmin: document.getElementById("nav-rag-admin"),
     galleryBadge: document.getElementById("gallery-badge"),
 
     promptsCount: document.getElementById("prompts-count"),
@@ -62,21 +77,29 @@
 
     userAvatar: document.getElementById("user-avatar"),
     userName: document.getElementById("user-name"),
+    userRole: document.getElementById("user-role"),
     logoutBtn: document.getElementById("logout-btn"),
 
-    pageHeading: document.getElementById("page-heading"),
     statusPill: document.getElementById("status-pill"),
     statusText: document.getElementById("status-text"),
 
     pageDashboard: document.getElementById("page-dashboard"),
     pageCreate: document.getElementById("page-create"),
     pageAnalyze: document.getElementById("page-analyze"),
+    pageHelp: document.getElementById("page-help"),
     pageGallery: document.getElementById("page-gallery"),
+    pageRagAdmin: document.getElementById("page-rag-admin"),
 
     dashError: document.getElementById("dash-error"),
+    dashPortalTitle: document.getElementById("dash-portal-title"),
+    dashPortalSubtitle: document.getElementById("dash-portal-subtitle"),
+    dashMemberLink: document.getElementById("dash-member-link"),
+    dashAdminLink: document.getElementById("dash-admin-link"),
     dashRefreshBtn: document.getElementById("dash-refresh-btn"),
     dashOpenCreateBtn: document.getElementById("dash-open-create-btn"),
+    dashOpenHelpBtn: document.getElementById("dash-open-help-btn"),
     dashOpenAnalyzeBtn: document.getElementById("dash-open-analyze-btn"),
+    dashOpenRagAdminBtn: document.getElementById("dash-open-rag-admin-btn"),
     dashOpenGalleryBtn: document.getElementById("dash-open-gallery-btn"),
     dashGenBadge: document.getElementById("dash-gen-badge"),
     dashGenTitle: document.getElementById("dash-gen-title"),
@@ -84,6 +107,11 @@
     dashAnaBadge: document.getElementById("dash-ana-badge"),
     dashAnaTitle: document.getElementById("dash-ana-title"),
     dashAnaMeta: document.getElementById("dash-ana-meta"),
+    dashRagBadge: document.getElementById("dash-rag-badge"),
+    dashRagTitle: document.getElementById("dash-rag-title"),
+    dashRagMeta: document.getElementById("dash-rag-meta"),
+    dashCardHelpBtn: document.getElementById("dash-card-help-btn"),
+    dashCardRagAdminBtn: document.getElementById("dash-card-rag-admin-btn"),
     dashLockBadge: document.getElementById("dash-lock-badge"),
     dashDbValue: document.getElementById("dash-db-value"),
     dashLockMeta: document.getElementById("dash-lock-meta"),
@@ -91,6 +119,39 @@
     dashLibMeta: document.getElementById("dash-lib-meta"),
     dashRecentEmpty: document.getElementById("dash-recent-empty"),
     dashRecentGrid: document.getElementById("dash-recent-grid"),
+
+    helpError: document.getElementById("help-error"),
+    helpNewChatBtn: document.getElementById("help-new-chat-btn"),
+    helpConvList: document.getElementById("help-conv-list"),
+    helpConvEmpty: document.getElementById("help-conv-empty"),
+    helpMessages: document.getElementById("help-messages"),
+    helpEmptyState: document.getElementById("help-empty-state"),
+    helpStarters: document.getElementById("help-starters"),
+    helpForm: document.getElementById("help-form"),
+    helpInput: document.getElementById("help-input"),
+    helpStatusHint: document.getElementById("help-status-hint"),
+    helpSendBtn: document.getElementById("help-send-btn"),
+
+    ragAdminError: document.getElementById("rag-admin-error"),
+    ragRefreshBtn: document.getElementById("rag-refresh-btn"),
+    ragRebuildBtn: document.getElementById("rag-rebuild-btn"),
+    ragSyncBadge: document.getElementById("rag-sync-badge"),
+    ragDocCount: document.getElementById("rag-doc-count"),
+    ragChunkMeta: document.getElementById("rag-chunk-meta"),
+    ragEmbedName: document.getElementById("rag-embed-name"),
+    ragEmbedMeta: document.getElementById("rag-embed-meta"),
+    ragFileInput: document.getElementById("rag-file-input"),
+    ragDropzone: document.getElementById("rag-dropzone"),
+    ragDropHint: document.getElementById("rag-drop-hint"),
+    ragChooseFileBtn: document.getElementById("rag-choose-file-btn"),
+    ragUploadStatus: document.getElementById("rag-upload-status"),
+    ragSearchForm: document.getElementById("rag-search-form"),
+    ragSearchInput: document.getElementById("rag-search-input"),
+    ragSearchBtn: document.getElementById("rag-search-btn"),
+    ragSearchResults: document.getElementById("rag-search-results"),
+    ragDocsEmpty: document.getElementById("rag-docs-empty"),
+    ragDocsTableWrap: document.getElementById("rag-docs-table-wrap"),
+    ragDocsTbody: document.getElementById("rag-docs-tbody"),
 
     analyzeError: document.getElementById("analyze-error"),
     analyzeFileInput: document.getElementById("analyze-file-input"),
@@ -204,28 +265,90 @@
     el.hidden = false;
   }
 
+  function applyTheme(mode) {
+    const next = mode === "white" ? "white" : "black";
+    state.theme = next;
+    document.body.classList.toggle("theme-light", next === "white");
+    localStorage.setItem("studio_theme", next);
+    if (els.themeToggleBtn) {
+      els.themeToggleBtn.textContent = next === "white" ? "Black theme" : "White theme";
+      els.themeToggleBtn.setAttribute("aria-pressed", next === "white" ? "true" : "false");
+    }
+  }
+
+  function toggleTheme() {
+    applyTheme(state.theme === "white" ? "black" : "white");
+  }
+
+  function isMobileViewport() {
+    return window.matchMedia && window.matchMedia("(max-width: 820px)").matches;
+  }
+
+  function applyDesktopSidebarState() {
+    if (isMobileViewport()) {
+      document.body.classList.remove("sidebar-collapsed");
+      return;
+    }
+    document.body.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
+    if (els.sidebarToggleBtn) {
+      els.sidebarToggleBtn.setAttribute("aria-expanded", state.sidebarCollapsed ? "false" : "true");
+      els.sidebarToggleBtn.setAttribute("aria-label", state.sidebarCollapsed ? "Show sidebar" : "Hide sidebar");
+    }
+  }
+
   function closeMobileSidebar() {
     els.sidebar.classList.remove("open");
     els.sidebarBackdrop.hidden = true;
+    document.body.classList.remove("sidebar-mobile-open");
+    if (isMobileViewport() && els.sidebarToggleBtn) {
+      els.sidebarToggleBtn.setAttribute("aria-expanded", "false");
+      els.sidebarToggleBtn.setAttribute("aria-label", "Show sidebar");
+    }
   }
 
   function openMobileSidebar() {
     els.sidebar.classList.add("open");
     els.sidebarBackdrop.hidden = false;
+    document.body.classList.add("sidebar-mobile-open");
+    if (isMobileViewport() && els.sidebarToggleBtn) {
+      els.sidebarToggleBtn.setAttribute("aria-expanded", "true");
+      els.sidebarToggleBtn.setAttribute("aria-label", "Hide sidebar");
+    }
+  }
+
+  function toggleSidebar() {
+    if (isMobileViewport()) {
+      if (els.sidebar.classList.contains("open")) {
+        closeMobileSidebar();
+      } else {
+        openMobileSidebar();
+      }
+      return;
+    }
+    state.sidebarCollapsed = !state.sidebarCollapsed;
+    localStorage.setItem("sidebar_collapsed", state.sidebarCollapsed ? "1" : "0");
+    applyDesktopSidebarState();
   }
 
   function clearSession() {
     state.token = "";
     state.csrfToken = "";
     state.username = "";
+    state.isAdmin = false;
     state.loggedIn = false;
     state.history = [];
     state.prompts = [];
+    state.ragDocs = [];
+    state.ragIndexStatus = null;
+    state.helpConversations = [];
+    state.helpActiveConvId = "";
+    state.helpMessages = [];
     state.systemOverview = null;
     state.serverReady = false;
     clearReferenceImage(false);
     localStorage.removeItem("auth_token");
     stopStatusPolling();
+    stopRagAdminPolling();
     closeModal();
     renderAuthView();
   }
@@ -533,6 +656,45 @@
     const name = state.username || "User";
     els.userName.textContent = name;
     els.userAvatar.textContent = name.charAt(0).toUpperCase();
+    if (els.userRole) {
+      els.userRole.textContent = state.isAdmin ? "Admin" : "Member";
+    }
+    if (els.navAdminGroup) {
+      els.navAdminGroup.hidden = !state.isAdmin;
+    }
+    if (els.dashAdminLink) {
+      els.dashAdminLink.hidden = !state.isAdmin;
+      els.dashAdminLink.href = state.dashboards.admin || "/admin";
+    }
+    if (els.dashMemberLink) {
+      els.dashMemberLink.href = state.dashboards.member || "/member";
+    }
+    if (els.dashOpenRagAdminBtn) {
+      els.dashOpenRagAdminBtn.hidden = !state.isAdmin;
+    }
+    if (els.dashCardRagAdminBtn) {
+      els.dashCardRagAdminBtn.hidden = !state.isAdmin;
+    }
+    if (els.dashPortalTitle) {
+      els.dashPortalTitle.textContent = state.isAdmin ? "Admin Dashboard" : "Members Dashboard";
+    }
+    if (els.dashPortalSubtitle) {
+      els.dashPortalSubtitle.textContent = state.isAdmin
+        ? "Manage company PDFs for RAG, monitor model readiness, and review studio output."
+        : "Use the Helping Agent to learn how our system works, or create and analyze images.";
+    }
+
+    const initialView = (document.body.dataset.initialView || "").trim();
+    if (!window.location.hash && initialView) {
+      if (initialView === "rag-admin" && !state.isAdmin) {
+        window.StudioShared.showToast("Admin privileges required for Admin Portal.", "error");
+        window.location.hash = "#/dashboard";
+      } else {
+        window.location.hash = "#/" + initialView;
+      }
+    }
+
+    applyDesktopSidebarState();
     syncRoute();
     startStatusPolling();
     loadWorkspaceData();
@@ -549,6 +711,8 @@
         return;
       }
       state.username = res.data.username || "User";
+      state.isAdmin = Boolean(res.data.is_admin);
+      state.dashboards = res.data.dashboards || state.dashboards;
       state.csrfToken = res.data.csrf_token || "";
       state.loggedIn = true;
       renderWorkspaceView();
@@ -587,9 +751,11 @@
         localStorage.setItem("auth_token", data.token);
       }
       state.username = data.username || username;
+      state.isAdmin = Boolean(data.is_admin);
       state.loggedIn = true;
       els.authForm.reset();
-      window.location.hash = "#/create";
+      const initialView = (document.body.dataset.initialView || "").trim();
+      window.location.hash = initialView ? "#/" + initialView : "#/create";
       await checkSession();
     } catch (_err) {
       showNotice(els.authError, "Network error. Could not reach server.");
@@ -619,32 +785,53 @@
   function syncRoute() {
     if (!state.loggedIn) return;
     const raw = window.location.hash.replace(/^#\/?/, "");
-    const route = (raw === "gallery" || raw === "dashboard" || raw === "analyze") ? raw : "create";
+    let route = (
+      raw === "gallery" ||
+      raw === "dashboard" ||
+      raw === "analyze" ||
+      raw === "help" ||
+      raw === "rag-admin"
+    ) ? raw : "create";
+
+    if (route === "rag-admin" && !state.isAdmin) {
+      window.StudioShared.showToast("Admin privileges required for Admin RAG Dashboard.", "error");
+      route = "dashboard";
+      window.location.hash = "#/dashboard";
+      return;
+    }
+
     state.route = route;
 
     els.pageDashboard.hidden = route !== "dashboard";
     els.pageCreate.hidden = route !== "create";
     els.pageAnalyze.hidden = route !== "analyze";
+    if (els.pageHelp) els.pageHelp.hidden = route !== "help";
     els.pageGallery.hidden = route !== "gallery";
+    if (els.pageRagAdmin) els.pageRagAdmin.hidden = route !== "rag-admin";
 
     const navPairs = [
-      [els.navDashboard, "dashboard", "Dashboard"],
-      [els.navCreate, "create", "Image Generation"],
-      [els.navAnalyze, "analyze", "Image Analysis"],
-      [els.navGallery, "gallery", "Gallery"]
+      [els.navDashboard, "dashboard"],
+      [els.navCreate, "create"],
+      [els.navAnalyze, "analyze"],
+      [els.navHelp, "help"],
+      [els.navGallery, "gallery"],
+      [els.navRagAdmin, "rag-admin"]
     ];
     navPairs.forEach(function (pair) {
       const btn = pair[0];
-      const key = pair[1];
-      const active = route === key;
+      if (!btn) return;
+      const active = route === pair[1];
       btn.classList.toggle("active", active);
       if (active) {
         btn.setAttribute("aria-current", "page");
-        els.pageHeading.textContent = pair[2];
       } else {
         btn.removeAttribute("aria-current");
       }
     });
+
+    if (route !== "rag-admin") {
+      stopRagAdminPolling();
+    }
 
     if (route === "gallery") {
       showNotice(els.galleryError, "");
@@ -657,6 +844,14 @@
       showNotice(els.analyzeError, "");
       syncSharedRefControls();
       updateGenerateAvailability();
+    } else if (route === "help") {
+      showNotice(els.helpError, "");
+      loadHelpConversations();
+      renderHelpMessages();
+      if (els.helpInput) els.helpInput.focus();
+    } else if (route === "rag-admin") {
+      showNotice(els.ragAdminError, "");
+      loadAdminRag();
     } else {
       els.promptInput.focus();
     }
@@ -792,6 +987,20 @@
       els.dashLockBadge.classList.toggle("is-ready", !ov.lock_busy);
       els.dashDbValue.textContent = ov.db_backend ? ov.db_backend.toUpperCase() + " Connected" : "Connected";
       els.dashLockMeta.textContent = ov.lock_busy ? "An AI job currently holds the processing lock." : "Processing lock idle · VRAM: " + (ov.vram_gb ? ov.vram_gb + " GB" : "CPU mode");
+
+      const rag = ov.rag || {};
+      if (els.dashRagBadge && els.dashRagMeta) {
+        const chunkCount = Number(rag.db_active_chunks || 0);
+        const hasKnowledge = chunkCount > 0;
+        els.dashRagBadge.textContent = rag.model_mismatch ? "Rebuild" : (hasKnowledge ? "Ready" : "Empty KB");
+        els.dashRagBadge.classList.toggle("is-ready", hasKnowledge && !rag.model_mismatch);
+        els.dashRagBadge.classList.toggle("is-busy", Boolean(rag.model_mismatch));
+        els.dashRagMeta.textContent = hasKnowledge
+          ? chunkCount + " indexed chunks ready for Helping Agent Q&A."
+          : (state.isAdmin
+              ? "No PDFs indexed yet. Open Admin RAG to upload company guides."
+              : "Ask the Helping Agent once an admin uploads company guides.");
+      }
     }
 
     const totalImgs = state.history.length;
@@ -1477,9 +1686,13 @@
     els.authForm.addEventListener("submit", submitAuth);
     els.logoutBtn.addEventListener("click", logout);
 
-    els.sidebarOpen.addEventListener("click", openMobileSidebar);
+    els.sidebarToggleBtn.addEventListener("click", toggleSidebar);
     els.sidebarClose.addEventListener("click", closeMobileSidebar);
     els.sidebarBackdrop.addEventListener("click", closeMobileSidebar);
+    if (els.themeToggleBtn) {
+      els.themeToggleBtn.addEventListener("click", toggleTheme);
+    }
+    window.addEventListener("resize", applyDesktopSidebarState);
 
     els.navDashboard.addEventListener("click", function () {
       setRoute("dashboard");
@@ -1488,14 +1701,111 @@
     els.navAnalyze.addEventListener("click", function () {
       setRoute("analyze");
     });
+    if (els.navHelp) {
+      els.navHelp.addEventListener("click", function () {
+        setRoute("help");
+      });
+    }
     els.navGallery.addEventListener("click", function () {
       setRoute("gallery");
     });
+    if (els.navRagAdmin) {
+      els.navRagAdmin.addEventListener("click", function () {
+        setRoute("rag-admin");
+      });
+    }
 
     els.dashRefreshBtn.addEventListener("click", loadSystemOverview);
     els.dashOpenCreateBtn.addEventListener("click", function () { setRoute("create"); });
+    if (els.dashOpenHelpBtn) {
+      els.dashOpenHelpBtn.addEventListener("click", function () { setRoute("help"); });
+    }
+    if (els.dashCardHelpBtn) {
+      els.dashCardHelpBtn.addEventListener("click", function () { setRoute("help"); });
+    }
     els.dashOpenAnalyzeBtn.addEventListener("click", function () { setRoute("analyze"); });
+    if (els.dashOpenRagAdminBtn) {
+      els.dashOpenRagAdminBtn.addEventListener("click", function () { setRoute("rag-admin"); });
+    }
+    if (els.dashCardRagAdminBtn) {
+      els.dashCardRagAdminBtn.addEventListener("click", function () { setRoute("rag-admin"); });
+    }
     els.dashOpenGalleryBtn.addEventListener("click", function () { setRoute("gallery"); });
+
+    if (els.helpNewChatBtn) {
+      els.helpNewChatBtn.addEventListener("click", function () {
+        state.helpActiveConvId = "";
+        state.helpMessages = [];
+        renderHelpConversations();
+        renderHelpMessages();
+        if (els.helpInput) els.helpInput.focus();
+      });
+    }
+    if (els.helpStarters) {
+      els.helpStarters.addEventListener("click", function (e) {
+        const chip = e.target.closest("[data-help-q]");
+        if (!chip || !els.helpInput) return;
+        els.helpInput.value = chip.getAttribute("data-help-q") || "";
+        els.helpInput.focus();
+      });
+    }
+    if (els.helpForm) {
+      els.helpForm.addEventListener("submit", submitHelpQuestion);
+    }
+    if (els.helpInput) {
+      els.helpInput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          els.helpForm.requestSubmit();
+        }
+      });
+    }
+
+    if (els.ragRefreshBtn) {
+      els.ragRefreshBtn.addEventListener("click", loadAdminRag);
+    }
+    if (els.ragRebuildBtn) {
+      els.ragRebuildBtn.addEventListener("click", rebuildRagIndex);
+    }
+    if (els.ragChooseFileBtn) {
+      els.ragChooseFileBtn.addEventListener("click", function () {
+        els.ragFileInput.click();
+      });
+    }
+    if (els.ragDropzone) {
+      els.ragDropzone.addEventListener("click", function () {
+        els.ragFileInput.click();
+      });
+      els.ragDropzone.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          els.ragFileInput.click();
+        }
+      });
+      els.ragDropzone.addEventListener("dragover", function (e) {
+        e.preventDefault();
+        els.ragDropzone.classList.add("drag-over");
+      });
+      els.ragDropzone.addEventListener("dragleave", function () {
+        els.ragDropzone.classList.remove("drag-over");
+      });
+      els.ragDropzone.addEventListener("drop", function (e) {
+        e.preventDefault();
+        els.ragDropzone.classList.remove("drag-over");
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) uploadRagDocument(file);
+      });
+    }
+    if (els.ragFileInput) {
+      els.ragFileInput.addEventListener("change", function () {
+        if (els.ragFileInput.files && els.ragFileInput.files[0]) {
+          uploadRagDocument(els.ragFileInput.files[0]);
+        }
+      });
+    }
+    if (els.ragSearchForm) {
+      els.ragSearchForm.addEventListener("submit", runRagSearch);
+    }
 
     els.analyzeDropzone.addEventListener("click", function () {
       els.analyzeFileInput.click();
@@ -1741,6 +2051,439 @@
     });
   }
 
+  // ---------------- HELPING AGENT (MEMBERS RAG) ----------------
+  function renderHelpConversations() {
+    if (!els.helpConvList) return;
+    els.helpConvList.textContent = "";
+    const items = state.helpConversations || [];
+    if (!items.length) {
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.textContent = "No previous questions yet.";
+      els.helpConvList.appendChild(p);
+      return;
+    }
+    items.forEach(function (conv) {
+      const row = document.createElement("div");
+      row.className = "help-conv-item" + (conv.conv_id === state.helpActiveConvId ? " active" : "");
+
+      const titleBtn = document.createElement("button");
+      titleBtn.type = "button";
+      titleBtn.className = "help-conv-title";
+      titleBtn.textContent = conv.title || "Help Session";
+      titleBtn.title = conv.title || "Help Session";
+      titleBtn.addEventListener("click", function () {
+        loadHelpConversation(conv.conv_id);
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "icon-btn";
+      delBtn.setAttribute("aria-label", "Delete help session");
+      delBtn.textContent = "×";
+      delBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        deleteHelpConversation(conv.conv_id);
+      });
+
+      row.appendChild(titleBtn);
+      row.appendChild(delBtn);
+      els.helpConvList.appendChild(row);
+    });
+  }
+
+  function renderHelpMessages() {
+    if (!els.helpMessages) return;
+    els.helpMessages.textContent = "";
+    const msgs = state.helpMessages || [];
+    if (!msgs.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-panel";
+      empty.textContent = "Ask how image generation, analysis, company rules, or uploaded workflows work. Citations will list the exact document and page.";
+      els.helpMessages.appendChild(empty);
+      return;
+    }
+
+    msgs.forEach(function (m) {
+      const wrap = document.createElement("div");
+      wrap.className = "help-msg " + (m.role === "user" ? "help-msg-user" : "help-msg-assistant");
+
+      const bubble = document.createElement("div");
+      bubble.className = "help-bubble";
+      bubble.textContent = m.content || "";
+      wrap.appendChild(bubble);
+
+      const sources = Array.isArray(m.sources) ? m.sources : [];
+      if (m.role !== "user" && sources.length > 0) {
+        const srcRow = document.createElement("div");
+        srcRow.className = "help-sources";
+        sources.forEach(function (src) {
+          const chip = document.createElement("div");
+          chip.className = "help-source-chip";
+          const pageLabel = src.page_number ? "p." + src.page_number : "excerpt";
+          chip.textContent = "[" + src.index + "] " + (src.document_name || "Document") + " (" + pageLabel + ")";
+          if (src.excerpt) {
+            chip.title = src.excerpt;
+          }
+          srcRow.appendChild(chip);
+        });
+        wrap.appendChild(srcRow);
+      }
+
+      els.helpMessages.appendChild(wrap);
+    });
+    els.helpMessages.scrollTop = els.helpMessages.scrollHeight;
+  }
+
+  async function loadHelpConversations() {
+    try {
+      const res = await window.StudioShared.apiFetch("/api/rag/conversations", { silentBusyToast: true });
+      if (res.unauthorized || !res.ok) return;
+      state.helpConversations = Array.isArray(res.data.conversations) ? res.data.conversations : [];
+      renderHelpConversations();
+    } catch (_err) {
+      // Quietly ignore transient failures
+    }
+  }
+
+  async function loadHelpConversation(convId) {
+    showNotice(els.helpError, "");
+    try {
+      const res = await window.StudioShared.apiFetch("/api/rag/conversations/" + encodeURIComponent(convId));
+      if (res.unauthorized) return;
+      if (!res.ok) {
+        showNotice(els.helpError, res.error || "Could not load conversation.");
+        return;
+      }
+      const conv = res.data.conversation || {};
+      state.helpActiveConvId = conv.conv_id || convId;
+      state.helpMessages = Array.isArray(conv.messages) ? conv.messages : [];
+      renderHelpConversations();
+      renderHelpMessages();
+    } catch (_err) {
+      showNotice(els.helpError, "Network error loading conversation.");
+    }
+  }
+
+  async function deleteHelpConversation(convId) {
+    showNotice(els.helpError, "");
+    try {
+      const res = await window.StudioShared.apiFetch("/api/rag/conversations/" + encodeURIComponent(convId), {
+        method: "DELETE"
+      });
+      if (res.unauthorized) return;
+      if (!res.ok) {
+        showNotice(els.helpError, res.error || "Could not delete session.");
+        return;
+      }
+      if (state.helpActiveConvId === convId) {
+        state.helpActiveConvId = "";
+        state.helpMessages = [];
+      }
+      await loadHelpConversations();
+      renderHelpMessages();
+    } catch (_err) {
+      showNotice(els.helpError, "Network error deleting session.");
+    }
+  }
+
+  async function submitHelpQuestion(e) {
+    e.preventDefault();
+    if (state.helpSending || !els.helpInput) return;
+    const question = els.helpInput.value.trim();
+    if (!question) return;
+
+    showNotice(els.helpError, "");
+    state.helpSending = true;
+    els.helpSendBtn.disabled = true;
+    els.helpSendBtn.textContent = "Searching docs...";
+
+    state.helpMessages.push({ role: "user", content: question, sources: [] });
+    els.helpInput.value = "";
+    renderHelpMessages();
+
+    try {
+      const res = await window.StudioShared.apiFetch("/api/rag/chat", {
+        method: "POST",
+        body: JSON.stringify({
+          question: question,
+          conv_id: state.helpActiveConvId || null
+        })
+      });
+      if (res.unauthorized) return;
+      if (!res.ok) {
+        state.helpMessages.pop();
+        renderHelpMessages();
+        showNotice(els.helpError, res.error || "Helping Agent request failed.");
+        return;
+      }
+      state.helpActiveConvId = res.data.conv_id || state.helpActiveConvId;
+      state.helpMessages.push({
+        role: "assistant",
+        content: res.data.answer || "",
+        sources: Array.isArray(res.data.sources) ? res.data.sources : []
+      });
+      renderHelpMessages();
+      await loadHelpConversations();
+    } catch (_err) {
+      state.helpMessages.pop();
+      renderHelpMessages();
+      showNotice(els.helpError, "Network error asking Helping Agent.");
+    } finally {
+      state.helpSending = false;
+      els.helpSendBtn.disabled = false;
+      els.helpSendBtn.textContent = "Ask Helping Agent";
+    }
+  }
+
+  // ---------------- ADMIN RAG DASHBOARD ----------------
+  function stopRagAdminPolling() {
+    if (state.ragAdminPoller) {
+      state.ragAdminPoller.stop();
+    }
+  }
+
+  function renderAdminRag() {
+    if (!els.ragDocsTbody) return;
+    const docs = state.ragDocs || [];
+    const idx = state.ragIndexStatus || {};
+
+    if (els.ragDocCount) {
+      els.ragDocCount.textContent = docs.length + (docs.length === 1 ? " doc" : " docs");
+    }
+    if (els.ragChunkMeta) {
+      els.ragChunkMeta.textContent = Number(idx.db_active_chunks || 0) + " active chunks · FAISS vectors: " + Number(idx.vector_count || 0);
+    }
+    if (els.ragEmbedName && idx.embedding_model) {
+      els.ragEmbedName.textContent = idx.embedding_model.split("/").pop();
+    }
+    if (els.ragSyncBadge) {
+      els.ragSyncBadge.textContent = idx.model_mismatch ? "Mismatch" : (idx.in_sync ? "In sync" : "Needs rebuild");
+      els.ragSyncBadge.classList.toggle("is-ready", Boolean(idx.in_sync) && !idx.model_mismatch);
+      els.ragSyncBadge.classList.toggle("is-busy", Boolean(idx.model_mismatch || !idx.in_sync));
+    }
+
+    els.ragDocsEmpty.hidden = docs.length > 0;
+    els.ragDocsTableWrap.hidden = docs.length === 0;
+    els.ragDocsTbody.textContent = "";
+
+    docs.forEach(function (doc) {
+      const tr = document.createElement("tr");
+
+      const tdName = document.createElement("td");
+      tdName.textContent = doc.filename || doc.doc_id;
+      tr.appendChild(tdName);
+
+      const tdPages = document.createElement("td");
+      tdPages.textContent = String(doc.total_pages || 0);
+      tr.appendChild(tdPages);
+
+      const tdChunks = document.createElement("td");
+      tdChunks.textContent = String(doc.total_chunks || 0);
+      tr.appendChild(tdChunks);
+
+      const tdStatus = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = "status-tag" + (doc.status === "ready" ? " is-ready" : (doc.status === "failed" ? " is-busy" : ""));
+      badge.textContent = doc.status || "queued";
+      if (doc.error_message) {
+        badge.title = doc.error_message;
+      }
+      tdStatus.appendChild(badge);
+      tr.appendChild(tdStatus);
+
+      const tdAct = document.createElement("td");
+      const actWrap = document.createElement("div");
+      actWrap.className = "analyze-action-row";
+
+      const reBtn = document.createElement("button");
+      reBtn.type = "button";
+      reBtn.className = "btn btn-outline btn-sm";
+      reBtn.textContent = "Reprocess";
+      reBtn.addEventListener("click", function () { reprocessRagDoc(doc.doc_id); });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-outline btn-sm";
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", function () { deleteRagDoc(doc.doc_id); });
+
+      actWrap.appendChild(reBtn);
+      actWrap.appendChild(delBtn);
+      tdAct.appendChild(actWrap);
+      tr.appendChild(tdAct);
+
+      els.ragDocsTbody.appendChild(tr);
+    });
+  }
+
+  async function loadAdminRag() {
+    if (!state.isAdmin) return;
+    try {
+      const res = await window.StudioShared.apiFetch("/api/rag/admin/documents", { silentBusyToast: true });
+      if (res.unauthorized) return;
+      if (!res.ok) {
+        showNotice(els.ragAdminError, res.error || "Failed loading Admin RAG documents.");
+        return;
+      }
+      state.ragDocs = Array.isArray(res.data.documents) ? res.data.documents : [];
+      state.ragIndexStatus = res.data.index || null;
+      renderAdminRag();
+
+      const hasPending = state.ragDocs.some(function (d) {
+        return d.status === "queued" || d.status === "indexing";
+      });
+      if (hasPending) {
+        if (!state.ragAdminPoller) {
+          state.ragAdminPoller = window.StudioShared.createPoller(loadAdminRag, 2000);
+        }
+        state.ragAdminPoller.start();
+      } else {
+        stopRagAdminPolling();
+      }
+    } catch (_err) {
+      showNotice(els.ragAdminError, "Network error loading Admin RAG dashboard.");
+    }
+  }
+
+  async function uploadRagDocument(file) {
+    if (!state.isAdmin || !file) return;
+    showNotice(els.ragAdminError, "");
+    if (els.ragUploadStatus) els.ragUploadStatus.textContent = "Uploading " + file.name + "...";
+    if (els.ragChooseFileBtn) els.ragChooseFileBtn.disabled = true;
+
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      const res = await window.StudioShared.apiFetch("/api/rag/admin/documents", {
+        method: "POST",
+        body: form
+      });
+      if (res.unauthorized) return;
+      if (!res.ok) {
+        showNotice(els.ragAdminError, res.error || "Upload failed.");
+        if (els.ragUploadStatus) els.ragUploadStatus.textContent = "";
+        return;
+      }
+      if (els.ragUploadStatus) els.ragUploadStatus.textContent = "Queued for indexing: " + file.name;
+      window.StudioShared.showToast("Document queued for indexing.");
+      await loadAdminRag();
+      loadSystemOverview();
+    } catch (_err) {
+      showNotice(els.ragAdminError, "Network error uploading document.");
+      if (els.ragUploadStatus) els.ragUploadStatus.textContent = "";
+    } finally {
+      if (els.ragChooseFileBtn) els.ragChooseFileBtn.disabled = false;
+      if (els.ragFileInput) els.ragFileInput.value = "";
+    }
+  }
+
+  async function reprocessRagDoc(docId) {
+    showNotice(els.ragAdminError, "");
+    try {
+      const res = await window.StudioShared.apiFetch("/api/rag/admin/documents/" + encodeURIComponent(docId) + "/reprocess", {
+        method: "POST"
+      });
+      if (res.unauthorized) return;
+      if (!res.ok) {
+        showNotice(els.ragAdminError, res.error || "Reprocess failed.");
+        return;
+      }
+      window.StudioShared.showToast("Document reprocessed.");
+      await loadAdminRag();
+    } catch (_err) {
+      showNotice(els.ragAdminError, "Network error reprocessing document.");
+    }
+  }
+
+  async function deleteRagDoc(docId) {
+    showNotice(els.ragAdminError, "");
+    try {
+      const res = await window.StudioShared.apiFetch("/api/rag/admin/documents/" + encodeURIComponent(docId), {
+        method: "DELETE"
+      });
+      if (res.unauthorized) return;
+      if (!res.ok) {
+        showNotice(els.ragAdminError, res.error || "Delete failed.");
+        return;
+      }
+      window.StudioShared.showToast("Document deleted from knowledge base.");
+      await loadAdminRag();
+      loadSystemOverview();
+    } catch (_err) {
+      showNotice(els.ragAdminError, "Network error deleting document.");
+    }
+  }
+
+  async function rebuildRagIndex() {
+    showNotice(els.ragAdminError, "");
+    if (els.ragRebuildBtn) els.ragRebuildBtn.disabled = true;
+    try {
+      const res = await window.StudioShared.apiFetch("/api/rag/admin/rebuild", {
+        method: "POST"
+      });
+      if (res.unauthorized) return;
+      if (!res.ok) {
+        showNotice(els.ragAdminError, res.error || "Index rebuild failed.");
+        return;
+      }
+      window.StudioShared.showToast("FAISS index rebuilt (" + res.data.rebuilt_chunks + " chunks).");
+      await loadAdminRag();
+    } catch (_err) {
+      showNotice(els.ragAdminError, "Network error rebuilding index.");
+    } finally {
+      if (els.ragRebuildBtn) els.ragRebuildBtn.disabled = false;
+    }
+  }
+
+  async function runRagSearch(e) {
+    e.preventDefault();
+    if (!els.ragSearchInput || !els.ragSearchResults) return;
+    const query = els.ragSearchInput.value.trim();
+    if (!query) return;
+    showNotice(els.ragAdminError, "");
+    els.ragSearchBtn.disabled = true;
+    try {
+      const res = await window.StudioShared.apiFetch("/api/rag/admin/search", {
+        method: "POST",
+        body: JSON.stringify({ query: query, top_k: 5, min_score: 0.0 })
+      });
+      if (res.unauthorized) return;
+      if (!res.ok) {
+        showNotice(els.ragAdminError, res.error || "Search failed.");
+        return;
+      }
+      const hits = Array.isArray(res.data.results) ? res.data.results : [];
+      els.ragSearchResults.textContent = "";
+      if (!hits.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "No matching chunks found.";
+        els.ragSearchResults.appendChild(empty);
+        return;
+      }
+      hits.forEach(function (hit) {
+        const item = document.createElement("div");
+        item.className = "rag-search-hit";
+        const head = document.createElement("strong");
+        const pageStr = hit.page_number ? " · p." + hit.page_number : "";
+        head.textContent = hit.document_name + pageStr + " (score " + Number(hit.score).toFixed(3) + ")";
+        const body = document.createElement("p");
+        body.className = "muted";
+        body.style.margin = "4px 0 0";
+        body.textContent = hit.excerpt || "";
+        item.appendChild(head);
+        item.appendChild(body);
+        els.ragSearchResults.appendChild(item);
+      });
+    } catch (_err) {
+      showNotice(els.ragAdminError, "Network error running search.");
+    } finally {
+      els.ragSearchBtn.disabled = false;
+    }
+  }
+
   bindEvents();
+  applyTheme(state.theme);
   checkSession();
 })();

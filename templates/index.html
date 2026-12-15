@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='shared.css') }}">
 </head>
-<body>
+<body data-initial-view="{{ initial_view|default('') }}">
   <!-- AUTH VIEW (LOGIN / REGISTER) -->
   <section id="auth-screen" class="auth-screen" hidden>
     <div class="auth-card">
@@ -121,6 +121,13 @@
           <span>Image Analysis</span>
         </button>
 
+        <button type="button" class="nav-item" id="nav-help" data-route="help">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+          </svg>
+          <span>Helping Agent</span>
+        </button>
+
         <span class="nav-group-label">My Library</span>
         <button type="button" class="nav-item" id="nav-gallery" data-route="gallery">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -131,6 +138,18 @@
           <span>Gallery</span>
           <span class="nav-badge" id="gallery-badge">0</span>
         </button>
+
+        <div class="nav-admin-group" id="nav-admin-group" hidden>
+          <span class="nav-group-label">Administration</span>
+          <button type="button" class="nav-item" id="nav-rag-admin" data-route="rag-admin">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <path d="M14 2v6h6"/>
+              <path d="M16 13H8M16 17H8M10 9H8"/>
+            </svg>
+            <span>Admin RAG</span>
+          </button>
+        </div>
       </nav>
 
       <!-- Recent Prompts (up to 20 prompts sent by the user) -->
@@ -150,7 +169,7 @@
           <div class="user-avatar" id="user-avatar" aria-hidden="true">U</div>
           <div class="user-meta">
             <span class="user-name" id="user-name">User</span>
-            <span class="user-role">Signed in</span>
+            <span class="user-role" id="user-role">Member</span>
           </div>
           <button type="button" class="btn btn-outline btn-sm" id="logout-btn">Log out</button>
         </div>
@@ -161,16 +180,18 @@
     <div class="main-area">
       <header class="workspace-header">
         <div class="header-left">
-          <button type="button" class="icon-btn mobile-only" id="sidebar-open" aria-label="Open sidebar">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M3 6h18M3 12h18M3 18h18"/>
+          <button type="button" class="icon-btn sidebar-toggle-btn" id="sidebar-toggle-btn" aria-label="Hide sidebar" aria-expanded="true" title="Hide or show sidebar">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M15 18l-6-6 6-6"/>
             </svg>
           </button>
-          <span class="page-heading" id="page-heading">New Generation</span>
         </div>
-        <div class="status-pill" id="status-pill" role="status">
-          <span class="status-dot" id="status-dot"></span>
-          <span id="status-text">Checking model...</span>
+        <div class="header-right">
+          <button type="button" class="btn btn-outline btn-sm theme-toggle-btn" id="theme-toggle-btn" aria-pressed="false" title="Switch between Black and White theme">White theme</button>
+          <div class="status-pill" id="status-pill" role="status">
+            <span class="status-dot" id="status-dot"></span>
+            <span id="status-text">Checking model...</span>
+          </div>
         </div>
       </header>
 
@@ -179,13 +200,17 @@
         <div class="workspace-container">
           <div class="page-intro">
             <div>
-              <h2>Studio Dashboard</h2>
-              <p>Live readiness of installed AI modules, processing lock state, and your recent creations.</p>
+              <h2 id="dash-portal-title">Members Dashboard</h2>
+              <p id="dash-portal-subtitle">Live readiness of AI modules, Helping Agent onboarding guide, and your recent creations.</p>
             </div>
             <div class="analyze-action-row">
+              <a class="btn btn-outline btn-sm" id="dash-member-link" href="/member">Member Portal</a>
+              <a class="btn btn-outline btn-sm" id="dash-admin-link" href="/admin" hidden>Admin Portal</a>
               <button type="button" class="btn btn-outline btn-sm" id="dash-refresh-btn">Refresh status</button>
               <button type="button" class="btn btn-primary btn-sm" id="dash-open-create-btn">New Image</button>
+              <button type="button" class="btn btn-outline btn-sm" id="dash-open-help-btn">Helping Agent</button>
               <button type="button" class="btn btn-outline btn-sm" id="dash-open-analyze-btn">Analyze Image</button>
+              <button type="button" class="btn btn-outline btn-sm" id="dash-open-rag-admin-btn" hidden>Admin RAG</button>
             </div>
           </div>
 
@@ -208,6 +233,19 @@
               </div>
               <div class="studio-card-value" id="dash-ana-title">SmolVLM-500M</div>
               <div class="studio-card-meta" id="dash-ana-meta">Lazy-loaded on first Analyze call.</div>
+            </article>
+
+            <article class="studio-card">
+              <div class="studio-card-head">
+                <span class="studio-card-label">Helping Agent (RAG)</span>
+                <span class="status-tag is-ready" id="dash-rag-badge">Standby</span>
+              </div>
+              <div class="studio-card-value" id="dash-rag-title">Knowledge Assistant</div>
+              <div class="studio-card-meta" id="dash-rag-meta">Ask how the workspace works using indexed guides.</div>
+              <div class="analyze-action-row" style="margin-top:8px;">
+                <button type="button" class="btn btn-primary btn-sm" id="dash-card-help-btn">Ask Helping Agent</button>
+                <button type="button" class="btn btn-outline btn-sm" id="dash-card-rag-admin-btn" hidden>Manage PDFs</button>
+              </div>
             </article>
 
             <article class="studio-card">
@@ -517,6 +555,147 @@
         </div>
 
         <div class="gallery-grid" id="gallery-grid"></div>
+      </main>
+
+      <!-- PAGE 4: MEMBERS HELPING AGENT (GROUNDED RAG Q&A) -->
+      <main id="page-help" class="page page-scroll" hidden>
+        <div class="workspace-container">
+          <div class="page-intro">
+            <div>
+              <h2>Helping Agent</h2>
+              <p>New to the workspace or need policy/workflow guidance? Ask questions answered strictly from indexed company documents.</p>
+            </div>
+            <div class="analyze-action-row">
+              <button type="button" class="btn btn-outline btn-sm" id="help-new-chat-btn">New Session</button>
+            </div>
+          </div>
+
+          <p class="notice-banner" id="help-error" role="alert" hidden></p>
+
+          <div class="help-layout">
+            <aside class="studio-card help-history-panel" aria-label="Help sessions">
+              <div class="studio-card-head">
+                <span class="studio-card-label">Help Sessions</span>
+              </div>
+              <div class="help-conv-list" id="help-conv-list">
+                <p class="muted" id="help-conv-empty">No previous questions yet.</p>
+              </div>
+            </aside>
+
+            <section class="studio-card help-chat-panel">
+              <div class="help-messages" id="help-messages" aria-live="polite">
+                <div class="empty-panel" id="help-empty-state">
+                  Ask how image generation, analysis, company rules, or uploaded workflows work. Citations will list the exact document and page.
+                </div>
+              </div>
+
+              <div class="starter-prompts help-starters" id="help-starters">
+                <button type="button" class="starter-chip" data-help-q="How does our workflow and image studio system work?">
+                  How does this system work?
+                </button>
+                <button type="button" class="starter-chip" data-help-q="How do I analyze a reference image and enhance prompts?">
+                  How do I analyze a reference image?
+                </button>
+              </div>
+
+              <form id="help-form" class="help-form">
+                <label for="help-input" class="sr-only">Ask the Helping Agent</label>
+                <textarea id="help-input" class="analyze-prompt-box" rows="2" maxlength="1000" placeholder="Ask a question about company guides or how this app works..."></textarea>
+                <div class="analyze-action-row" style="justify-content:space-between;">
+                  <span class="muted" id="help-status-hint">Answers strictly from verified admin PDFs &amp; docs</span>
+                  <button type="submit" class="btn btn-primary btn-sm" id="help-send-btn">Ask Helping Agent</button>
+                </div>
+              </form>
+            </section>
+          </div>
+        </div>
+      </main>
+
+      <!-- PAGE 5: ADMIN-ONLY RAG KNOWLEDGE BASE -->
+      <main id="page-rag-admin" class="page page-scroll" hidden>
+        <div class="workspace-container">
+          <div class="page-intro">
+            <div>
+              <h2>Admin RAG Knowledge Base</h2>
+              <p>Upload official company PDFs, DOCX, TXT, or Markdown guides so team members can ask the Helping Agent.</p>
+            </div>
+            <div class="analyze-action-row">
+              <button type="button" class="btn btn-outline btn-sm" id="rag-refresh-btn">Refresh</button>
+              <button type="button" class="btn btn-outline btn-sm" id="rag-rebuild-btn">Rebuild Index</button>
+            </div>
+          </div>
+
+          <p class="notice-banner" id="rag-admin-error" role="alert" hidden></p>
+
+          <div class="dash-grid" id="rag-admin-stats">
+            <article class="studio-card">
+              <div class="studio-card-head">
+                <span class="studio-card-label">Indexed Documents</span>
+                <span class="status-tag is-ready" id="rag-sync-badge">Checking</span>
+              </div>
+              <div class="studio-card-value" id="rag-doc-count">0 docs</div>
+              <div class="studio-card-meta" id="rag-chunk-meta">0 active chunks in FAISS</div>
+            </article>
+            <article class="studio-card">
+              <div class="studio-card-head">
+                <span class="studio-card-label">Embedding Model</span>
+              </div>
+              <div class="studio-card-value" id="rag-embed-name">all-MiniLM-L6-v2</div>
+              <div class="studio-card-meta" id="rag-embed-meta">Local CPU inference · offline cache</div>
+            </article>
+          </div>
+
+          <div class="analyze-layout">
+            <section class="studio-card">
+              <div class="studio-card-head">
+                <span class="studio-card-label">1. Upload Document (Admin Only)</span>
+              </div>
+              <input type="file" id="rag-file-input" accept=".pdf,.docx,.txt,.md" hidden>
+              <div class="dropzone-box" id="rag-dropzone" tabindex="0" role="button" aria-label="Upload PDF, DOCX, TXT, or MD document">
+                <p id="rag-drop-hint">Click or drag &amp; drop PDF, DOCX, TXT, or MD here (max 20 MB)</p>
+              </div>
+              <div class="analyze-action-row">
+                <button type="button" class="btn btn-primary btn-sm" id="rag-choose-file-btn">Choose PDF / Doc</button>
+                <span class="muted" id="rag-upload-status"></span>
+              </div>
+            </section>
+
+            <section class="studio-card">
+              <div class="studio-card-head">
+                <span class="studio-card-label">2. Test Vector Search</span>
+              </div>
+              <form id="rag-search-form" class="analyze-action-row">
+                <label for="rag-search-input" class="sr-only">Test RAG retrieval query</label>
+                <input type="search" id="rag-search-input" class="rag-search-input" placeholder="Search indexed chunks with similarity scores...">
+                <button type="submit" class="btn btn-outline btn-sm" id="rag-search-btn">Search</button>
+              </form>
+              <div class="rag-search-results" id="rag-search-results">
+                <p class="muted">Run a test query to verify chunk retrieval and similarity scores.</p>
+              </div>
+            </section>
+          </div>
+
+          <section class="studio-card">
+            <div class="studio-card-head">
+              <span class="studio-card-label">Uploaded Company Documents</span>
+            </div>
+            <div class="empty-panel" id="rag-docs-empty" hidden>No documents uploaded yet. Upload a PDF or guide above.</div>
+            <div class="rag-docs-table-wrap" id="rag-docs-table-wrap">
+              <table class="rag-docs-table">
+                <thead>
+                  <tr>
+                    <th>Document</th>
+                    <th>Pages</th>
+                    <th>Chunks</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="rag-docs-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
       </main>
     </div>
   </div>
