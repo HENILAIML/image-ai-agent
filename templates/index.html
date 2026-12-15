@@ -183,22 +183,85 @@
 
         <div class="composer-wrap">
           <p class="notice-banner composer-error" id="generate-error" role="alert" hidden></p>
+
+          <div class="ref-workspace-panel" id="ref-workspace-panel" hidden>
+            <div class="ref-analysis-card" id="ref-analysis-card" hidden>
+              <div class="ref-card-head">
+                <span class="ref-card-title">AI Image Analysis</span>
+                <span class="muted ref-card-time" id="ref-analysis-time"></span>
+              </div>
+              <p class="ref-analysis-desc" id="ref-analysis-desc"></p>
+              <div class="ref-analysis-grid">
+                <div class="ref-analysis-row" id="ref-row-objects" hidden>
+                  <span class="ref-row-label">Objects</span>
+                  <div class="ref-chip-list" id="ref-chips-objects"></div>
+                </div>
+                <div class="ref-analysis-row" id="ref-row-products" hidden>
+                  <span class="ref-row-label">Products</span>
+                  <div class="ref-chip-list" id="ref-chips-products"></div>
+                </div>
+                <div class="ref-analysis-row" id="ref-row-colors" hidden>
+                  <span class="ref-row-label">Main Colors</span>
+                  <div class="ref-chip-list" id="ref-chips-colors"></div>
+                </div>
+                <div class="ref-analysis-row" id="ref-row-background" hidden>
+                  <span class="ref-row-label">Background</span>
+                  <span class="ref-row-text" id="ref-text-background"></span>
+                </div>
+                <div class="ref-analysis-row" id="ref-row-characteristics" hidden>
+                  <span class="ref-row-label">Characteristics</span>
+                  <div class="ref-chip-list" id="ref-chips-characteristics"></div>
+                </div>
+                <div class="ref-analysis-row" id="ref-row-composition" hidden>
+                  <span class="ref-row-label">Composition</span>
+                  <span class="ref-row-text" id="ref-text-composition"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="ref-controls-card" id="ref-controls-card">
+              <div class="ref-controls-top">
+                <button type="button" class="btn btn-outline btn-sm" id="enhance-prompt-btn">Enhance Prompt</button>
+                <div class="ref-strength-wrap">
+                  <label for="strength-slider" class="ref-control-label">
+                    Reference Strength: <strong id="strength-value">0.55</strong>
+                    <span class="muted">(lower = closer to reference)</span>
+                  </label>
+                  <input type="range" id="strength-slider" min="0.10" max="0.95" step="0.05" value="0.55">
+                </div>
+                <div class="ref-size-pills" role="group" aria-label="Reference output size">
+                  <button type="button" class="btn btn-outline btn-sm ref-size-pill active" data-size="512">512px (CPU)</button>
+                  <button type="button" class="btn btn-outline btn-sm ref-size-pill" data-size="1024">1024px</button>
+                </div>
+              </div>
+
+              <div class="ref-enhanced-wrap">
+                <label for="enhanced-prompt-input" class="ref-control-label">Enhanced Prompt (editable, sent to generation)</label>
+                <textarea id="enhanced-prompt-input" rows="2" placeholder="Click Enhance Prompt or write your own final prompt..."></textarea>
+              </div>
+
+              <div class="ref-controls-actions">
+                <button type="button" class="btn btn-primary btn-sm" id="ref-generate-btn">Generate Image</button>
+              </div>
+            </div>
+          </div>
+
           <form class="composer-bar" id="generate-form">
             <div class="ref-preview-row" id="ref-preview-row" hidden>
               <img class="ref-thumb" id="ref-thumb" src="" alt="Reference preview">
               <div class="ref-meta">
                 <span class="ref-name" id="ref-name">Reference image</span>
-                <span class="ref-hint muted" id="ref-hint">Will convert to prompt and generate</span>
+                <span class="ref-hint muted" id="ref-hint">Click Analyze Image, enhance prompt, and generate</span>
               </div>
-              <button type="button" class="icon-btn ref-clear-btn" id="ref-clear-btn" aria-label="Remove reference image">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M18 6L6 18M6 6l12 12"/>
-                </svg>
-              </button>
+              <div class="ref-preview-actions">
+                <button type="button" class="btn btn-outline btn-sm" id="analyze-btn">Analyze Image</button>
+                <button type="button" class="btn btn-outline btn-sm" id="ref-replace-btn">Replace</button>
+                <button type="button" class="btn btn-outline btn-sm" id="ref-clear-btn" aria-label="Remove reference image">Remove</button>
+              </div>
             </div>
 
             <div class="composer-input-row">
-              <input type="file" id="ref-file-input" accept="image/*" hidden>
+              <input type="file" id="ref-file-input" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden>
               <button
                 type="button"
                 class="attach-btn"

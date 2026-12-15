@@ -1,11 +1,13 @@
 """Web app: local & Google login, prompt/reference-image generation, SQL gallery & prompts. Run: python app.py"""
 from io import BytesIO
+import logging
 from pathlib import Path
 import secrets
 from urllib.parse import urlencode, urlparse
 
 from flask import Flask, g, jsonify, redirect, render_template, request, send_file, session
 from PIL import Image, UnidentifiedImageError
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import auth
@@ -13,13 +15,32 @@ import config
 import db
 import model_loader
 from generator import delete_image, generate_image, read_history, read_prompts, user_owns_file
+from routes.image_analysis import image_analysis_bp
+from routes.image_generation import image_generation_bp
+from services.inference_lock import JobBusyError
+from services.upload_store import cleanup_stale_uploads
 from vision_prompt import extract_embedded_image
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
 
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = config.SESSION_COOKIE_SECURE
+app.config["MAX_CONTENT_LENGTH"] = config.MAX_REF_UPLOAD_MB * 1024 * 1024
+
+
+@app.errorhandler(RequestEntityTooLarge)
+def handle_file_too_large(_exc):
+    return jsonify({"error": f"Uploaded file exceeds maximum size of {config.MAX_REF_UPLOAD_MB} MB."}), 413
+
+
+app.register_blueprint(image_analysis_bp)
+app.register_blueprint(image_generation_bp)
 
 
 def _ensure_secret_key():
@@ -29,6 +50,7 @@ def _ensure_secret_key():
 
 _ensure_secret_key()
 db.init_db(config.DATABASE_URL)
+cleanup_stale_uploads()
 
 
 @app.get("/")
@@ -196,6 +218,8 @@ def generate():
         return jsonify({"error": "The model is still loading. Wait a moment and try again."}), 503
     try:
         record = generate_image(prompt, username=g.current_user, reference_image=ref_image)
+    except JobBusyError as e:
+        return jsonify({"error": str(e)}), 429
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:

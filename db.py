@@ -3,7 +3,7 @@ from contextlib import contextmanager
 import threading
 
 import certifi
-from sqlalchemy import Integer, String, Text, create_engine, delete, select, text
+from sqlalchemy import Float, Integer, String, Text, create_engine, delete, select, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 import config
@@ -45,6 +45,8 @@ class ImageRecord(Base):
     user_prompt: Mapped[str] = mapped_column(Text, default="", nullable=False)
     image_prompt: Mapped[str] = mapped_column(Text, default="", nullable=False)
     mode: Mapped[str] = mapped_column(String(32), default="text", nullable=False)
+    reference_image_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    strength: Mapped[float | None] = mapped_column(Float, nullable=True)
     width: Mapped[int] = mapped_column(Integer, nullable=False)
     height: Mapped[int] = mapped_column(Integer, nullable=False)
     seed: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -98,6 +100,17 @@ def _init_mongo(uri: str) -> None:
         _active_mongo_uri = uri
 
 
+def _ensure_image_columns(engine) -> None:
+    """Safely add new optional metadata columns to existing SQLite/SQL tables."""
+    with engine.begin() as conn:
+        if engine.dialect.name == "sqlite":
+            cols = {row[1] for row in conn.execute(text("PRAGMA table_info(images)")).fetchall()}
+            if "reference_image_id" not in cols:
+                conn.execute(text("ALTER TABLE images ADD COLUMN reference_image_id VARCHAR(64) NOT NULL DEFAULT ''"))
+            if "strength" not in cols:
+                conn.execute(text("ALTER TABLE images ADD COLUMN strength FLOAT"))
+
+
 def _init_sql(database_url: str) -> None:
     global _sql_engine, _SessionFactory, _active_sql_url
     with _db_lock:
@@ -107,6 +120,7 @@ def _init_sql(database_url: str) -> None:
             _sql_engine.dispose()
         _sql_engine = _create_sql_engine(database_url)
         Base.metadata.create_all(_sql_engine)
+        _ensure_image_columns(_sql_engine)
         _SessionFactory = sessionmaker(bind=_sql_engine, autoflush=False, expire_on_commit=False)
         _active_sql_url = database_url
 
@@ -292,6 +306,8 @@ def save_image_and_prompt(record: dict, prompt_limit: int) -> None:
             "user_prompt": record["user_prompt"],
             "image_prompt": record["image_prompt"],
             "mode": record["mode"],
+            "reference_image_id": record.get("reference_image_id", ""),
+            "strength": record.get("strength"),
             "width": record["width"],
             "height": record["height"],
             "seed": record["seed"],
@@ -321,6 +337,8 @@ def save_image_and_prompt(record: dict, prompt_limit: int) -> None:
             user_prompt=record["user_prompt"],
             image_prompt=record["image_prompt"],
             mode=record["mode"],
+            reference_image_id=record.get("reference_image_id", ""),
+            strength=record.get("strength"),
             width=record["width"],
             height=record["height"],
             seed=record["seed"],
@@ -361,6 +379,8 @@ def list_images(user_key: str | None = None, limit: int = 100) -> list[dict]:
             "user_prompt": d.get("user_prompt", ""),
             "image_prompt": d.get("image_prompt", ""),
             "mode": d.get("mode", "text"),
+            "reference_image_id": d.get("reference_image_id", ""),
+            "strength": d.get("strength"),
             "width": d["width"],
             "height": d["height"],
             "seed": d["seed"],
@@ -384,6 +404,8 @@ def list_images(user_key: str | None = None, limit: int = 100) -> list[dict]:
         "user_prompt": r.user_prompt,
         "image_prompt": r.image_prompt,
         "mode": r.mode,
+        "reference_image_id": r.reference_image_id,
+        "strength": r.strength,
         "width": r.width,
         "height": r.height,
         "seed": r.seed,

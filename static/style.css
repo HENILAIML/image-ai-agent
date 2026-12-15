@@ -833,9 +833,174 @@ a:focus-visible {
 }
 
 .ref-clear-btn {
-  width: 28px;
-  height: 28px;
   flex-shrink: 0;
+}
+
+.ref-preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ref-workspace-panel {
+  max-width: 760px;
+  margin: 0 auto 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ref-analysis-card,
+.ref-controls-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ref-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ref-card-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.ref-card-time {
+  font-size: 0.75rem;
+}
+
+.ref-analysis-desc {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text);
+}
+
+.ref-analysis-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ref-analysis-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 0.8125rem;
+}
+
+.ref-row-label {
+  min-width: 104px;
+  color: var(--muted);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.ref-row-text {
+  color: #e5e5e5;
+}
+
+.ref-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  color: #e5e5e5;
+  font-size: 0.76rem;
+}
+
+.ref-color-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  flex-shrink: 0;
+}
+
+.ref-controls-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ref-strength-wrap {
+  flex: 1;
+  min-width: 190px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ref-control-label {
+  font-size: 0.78rem;
+  color: #d4d4d4;
+}
+
+.ref-strength-wrap input[type="range"] {
+  width: 100%;
+  accent-color: #ffffff;
+}
+
+.ref-size-pills {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.ref-size-pill.active {
+  background: var(--inverse-bg);
+  color: var(--inverse-text);
+  border-color: var(--inverse-bg);
+}
+
+.ref-enhanced-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-enhanced-wrap textarea {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  resize: vertical;
+  min-height: 54px;
+}
+
+.ref-enhanced-wrap textarea:focus {
+  outline: none;
+  border-color: var(--text);
+}
+
+.ref-controls-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .feed-ref-thumb {

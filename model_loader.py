@@ -6,6 +6,7 @@ import threading
 import time
 
 import config
+from utils.device import get_device_and_dtype
 
 # Hugging Face downloads fail on some hosts (Kaggle) with the new Xet backend. Turn it off.
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
@@ -46,12 +47,13 @@ def _set(**kw):
 
 def _resolve_dtype(torch, has_gpu):
     name = str(getattr(config, "DTYPE", "bfloat16")).lower()
-    if name == "float16":
+    if name == "float16" and has_gpu:
         return torch.float16, "float16"
-    if name == "auto":
-        if has_gpu and torch.cuda.is_bf16_supported():
-            return torch.bfloat16, "bfloat16"
-        return torch.float16, "float16"
+    if name == "float32":
+        return torch.float32, "float32"
+    if name == "auto" or not has_gpu:
+        _, dtype, dtype_name = get_device_and_dtype(prefer_bfloat16=True)
+        return dtype, dtype_name
     return torch.bfloat16, "bfloat16"
 
 
@@ -150,9 +152,20 @@ def remove_lora():
 def _create_mock_pipeline():
     """Return a lightweight monochrome Pillow pipeline when MOCK_MODEL=1."""
     from types import SimpleNamespace
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageEnhance
 
-    def mock_pipe(prompt="", width=1024, height=1024, **_kwargs):
+    def mock_pipe(prompt="", width=1024, height=1024, image=None, **_kwargs):
+        if image is not None:
+            base = image.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+            overlay = Image.new("RGB", (width, height), (18, 18, 18))
+            img = ImageEnhance.Contrast(Image.blend(base, overlay, 0.25)).enhance(1.15)
+            draw = ImageDraw.Draw(img)
+            margin = max(24, min(width, height) // 12)
+            draw.rectangle([margin, margin, width - margin, height - margin], outline=(235, 235, 235), width=2)
+            draw.text((margin + 16, margin + 16), (prompt or "Reference Preview")[:64], fill=(245, 245, 245))
+            draw.text((margin + 16, height - margin - 28), f"{width} x {height} (flux2-ref preview)", fill=(200, 200, 200))
+            return SimpleNamespace(images=[img])
+
         img = Image.new("RGB", (width, height), (14, 14, 14))
         draw = ImageDraw.Draw(img)
         step = max(32, min(width, height) // 16)

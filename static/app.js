@@ -10,11 +10,20 @@
     serverReady: false,
     statusTimer: null,
     generating: false,
+    uploadingRef: false,
+    analyzingRef: false,
+    enhancingPrompt: false,
     genTimer: null,
     history: [],
     prompts: [],
     referenceFile: null,
     referencePreviewUrl: "",
+    referenceImageId: "",
+    referenceUrl: "",
+    referenceWidth: 0,
+    referenceHeight: 0,
+    referenceAnalysis: null,
+    referenceSize: 512,
     modalItem: null,
     modalDeleteConfirm: false
   };
@@ -60,10 +69,33 @@
     starterPrompts: document.getElementById("starter-prompts"),
     generateError: document.getElementById("generate-error"),
     generateForm: document.getElementById("generate-form"),
+    refWorkspacePanel: document.getElementById("ref-workspace-panel"),
+    refAnalysisCard: document.getElementById("ref-analysis-card"),
+    refAnalysisTime: document.getElementById("ref-analysis-time"),
+    refAnalysisDesc: document.getElementById("ref-analysis-desc"),
+    refRowObjects: document.getElementById("ref-row-objects"),
+    refChipsObjects: document.getElementById("ref-chips-objects"),
+    refRowProducts: document.getElementById("ref-row-products"),
+    refChipsProducts: document.getElementById("ref-chips-products"),
+    refRowColors: document.getElementById("ref-row-colors"),
+    refChipsColors: document.getElementById("ref-chips-colors"),
+    refRowBackground: document.getElementById("ref-row-background"),
+    refTextBackground: document.getElementById("ref-text-background"),
+    refRowCharacteristics: document.getElementById("ref-row-characteristics"),
+    refChipsCharacteristics: document.getElementById("ref-chips-characteristics"),
+    refRowComposition: document.getElementById("ref-row-composition"),
+    refTextComposition: document.getElementById("ref-text-composition"),
+    enhancePromptBtn: document.getElementById("enhance-prompt-btn"),
+    strengthSlider: document.getElementById("strength-slider"),
+    strengthValue: document.getElementById("strength-value"),
+    enhancedPromptInput: document.getElementById("enhanced-prompt-input"),
+    refGenerateBtn: document.getElementById("ref-generate-btn"),
     refPreviewRow: document.getElementById("ref-preview-row"),
     refThumb: document.getElementById("ref-thumb"),
     refName: document.getElementById("ref-name"),
     refHint: document.getElementById("ref-hint"),
+    analyzeBtn: document.getElementById("analyze-btn"),
+    refReplaceBtn: document.getElementById("ref-replace-btn"),
     refClearBtn: document.getElementById("ref-clear-btn"),
     refFileInput: document.getElementById("ref-file-input"),
     attachBtn: document.getElementById("attach-btn"),
@@ -121,40 +153,192 @@
     state.history = [];
     state.prompts = [];
     state.serverReady = false;
-    clearReferenceImage();
+    clearReferenceImage(false);
     localStorage.removeItem("auth_token");
     stopStatusPolling();
     closeModal();
     renderAuthView();
   }
 
-  function setReferenceImage(file) {
-    if (!file || !file.type || !file.type.startsWith("image/")) {
-      showNotice(els.generateError, "Please select a valid image file.");
-      return;
+  function resolveCssSwatchColor(colorLabel) {
+    const raw = String(colorLabel || "").trim();
+    if (!raw) return "#888888";
+    if (/^#[0-9a-fA-F]{3,8}$/.test(raw)) return raw;
+    const probe = document.createElement("span").style;
+    probe.color = raw;
+    if (probe.color) return raw;
+    const words = raw.toLowerCase().split(/[\s_-]+/);
+    for (let i = words.length - 1; i >= 0; i -= 1) {
+      probe.color = "";
+      probe.color = words[i];
+      if (probe.color) return words[i];
     }
-    clearReferenceImage();
-    state.referenceFile = file;
-    state.referencePreviewUrl = URL.createObjectURL(file);
-    els.refThumb.src = state.referencePreviewUrl;
-    els.refName.textContent = file.name || "Reference image";
-    els.refHint.textContent = els.promptInput.value.trim()
-      ? "Will combine with your prompt and generate"
-      : "Will convert image to prompt and generate";
-    els.refPreviewRow.hidden = false;
-    showNotice(els.generateError, "");
-    updateGenerateAvailability();
+    return "#888888";
   }
 
-  function clearReferenceImage() {
+  function renderChipList(container, items, withSwatch) {
+    container.textContent = "";
+    items.forEach(function (label) {
+      const chip = document.createElement("span");
+      chip.className = "ref-chip";
+      if (withSwatch) {
+        const dot = document.createElement("span");
+        dot.className = "ref-color-swatch";
+        dot.style.backgroundColor = resolveCssSwatchColor(label);
+        chip.appendChild(dot);
+      }
+      const txt = document.createElement("span");
+      txt.textContent = label;
+      chip.appendChild(txt);
+      container.appendChild(chip);
+    });
+  }
+
+  function renderAnalysisCard(analysis, elapsedSeconds) {
+    if (!analysis) {
+      els.refAnalysisCard.hidden = true;
+      return;
+    }
+    els.refAnalysisDesc.textContent = analysis.description || "No description detected.";
+    els.refAnalysisTime.textContent = typeof elapsedSeconds === "number"
+      ? "Analyzed in " + elapsedSeconds.toFixed(1) + "s"
+      : "";
+
+    const objects = Array.isArray(analysis.objects) ? analysis.objects : [];
+    els.refRowObjects.hidden = objects.length === 0;
+    renderChipList(els.refChipsObjects, objects, false);
+
+    const products = Array.isArray(analysis.products) ? analysis.products : [];
+    els.refRowProducts.hidden = products.length === 0;
+    renderChipList(els.refChipsProducts, products, false);
+
+    const colors = Array.isArray(analysis.main_colors) ? analysis.main_colors : [];
+    els.refRowColors.hidden = colors.length === 0;
+    renderChipList(els.refChipsColors, colors, true);
+
+    const bg = (analysis.background || "").trim();
+    els.refRowBackground.hidden = !bg;
+    els.refTextBackground.textContent = bg;
+
+    const chars = Array.isArray(analysis.product_characteristics) ? analysis.product_characteristics : [];
+    els.refRowCharacteristics.hidden = chars.length === 0;
+    renderChipList(els.refChipsCharacteristics, chars, false);
+
+    const comp = (analysis.visual_composition || "").trim();
+    els.refRowComposition.hidden = !comp;
+    els.refTextComposition.textContent = comp;
+
+    els.refAnalysisCard.hidden = false;
+  }
+
+  async function deleteRemoteReference(imageId) {
+    if (!imageId) return;
+    try {
+      await fetch("/api/image-analysis/" + encodeURIComponent(imageId), {
+        method: "DELETE",
+        headers: authHeaders(),
+        credentials: "same-origin"
+      });
+    } catch (_err) {
+      // Ignore network errors during cleanup
+    }
+  }
+
+  async function setReferenceImage(file) {
+    if (!file) {
+      showNotice(els.generateError, "Please select an image file.");
+      return;
+    }
+    if (state.uploadingRef || state.analyzingRef || state.enhancingPrompt || state.generating) {
+      return;
+    }
+
+    const oldId = state.referenceImageId;
+    showNotice(els.generateError, "");
+    state.uploadingRef = true;
+    els.refPreviewRow.hidden = false;
+    els.refName.textContent = file.name || "Uploading reference...";
+    els.refHint.textContent = "Uploading and validating image...";
+    updateGenerateAvailability();
+
+    try {
+      if (oldId) {
+        await deleteRemoteReference(oldId);
+        state.referenceImageId = "";
+        state.referenceUrl = "";
+      }
+
+      const formData = new FormData();
+      formData.append("image", file, file.name || "reference.png");
+      const res = await fetch("/api/image-analysis/upload", {
+        method: "POST",
+        headers: authHeaders(),
+        credentials: "same-origin",
+        body: formData
+      });
+      if (res.status === 401) {
+        clearSession();
+        return;
+      }
+      const data = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        clearReferenceImage(false);
+        showNotice(els.generateError, data.error || "Reference image upload failed.");
+        return;
+      }
+
+      if (state.referencePreviewUrl) {
+        URL.revokeObjectURL(state.referencePreviewUrl);
+      }
+      state.referenceFile = file;
+      state.referencePreviewUrl = "";
+      state.referenceImageId = data.image_id;
+      state.referenceUrl = data.url;
+      state.referenceWidth = data.width || 0;
+      state.referenceHeight = data.height || 0;
+      state.referenceAnalysis = null;
+
+      els.refThumb.src = data.url;
+      els.refName.textContent = file.name || "Reference image";
+      els.refHint.textContent = (data.width && data.height)
+        ? data.width + " x " + data.height + " px · Ready to analyze & generate"
+        : "Ready to analyze & generate";
+      els.refPreviewRow.hidden = false;
+      els.refWorkspacePanel.hidden = false;
+      els.refAnalysisCard.hidden = true;
+      els.enhancedPromptInput.value = "";
+    } catch (_err) {
+      clearReferenceImage(false);
+      showNotice(els.generateError, "Network error while uploading reference image.");
+    } finally {
+      state.uploadingRef = false;
+      els.refFileInput.value = "";
+      updateGenerateAvailability();
+    }
+  }
+
+  function clearReferenceImage(deleteRemote) {
+    const shouldDelete = deleteRemote !== false;
+    const oldId = state.referenceImageId;
+    if (shouldDelete && oldId) {
+      deleteRemoteReference(oldId);
+    }
     if (state.referencePreviewUrl) {
       URL.revokeObjectURL(state.referencePreviewUrl);
     }
     state.referenceFile = null;
     state.referencePreviewUrl = "";
+    state.referenceImageId = "";
+    state.referenceUrl = "";
+    state.referenceWidth = 0;
+    state.referenceHeight = 0;
+    state.referenceAnalysis = null;
     els.refThumb.src = "";
     els.refFileInput.value = "";
     els.refPreviewRow.hidden = true;
+    els.refWorkspacePanel.hidden = true;
+    els.refAnalysisCard.hidden = true;
+    els.enhancedPromptInput.value = "";
     updateGenerateAvailability();
   }
 
@@ -302,7 +486,7 @@
   function startNewGeneration() {
     setRoute("create");
     resetCreateFeed();
-    clearReferenceImage();
+    clearReferenceImage(true);
     els.promptInput.value = "";
     autoResizeTextarea();
     showNotice(els.generateError, "");
@@ -312,14 +496,27 @@
 
   // ---------------- MODEL STATUS ----------------
   function updateGenerateAvailability() {
+    const busy = state.uploadingRef || state.analyzingRef || state.enhancingPrompt || state.generating;
     const hasText = Boolean(els.promptInput.value.trim());
-    const hasImage = Boolean(state.referenceFile);
-    if (hasImage) {
-      els.refHint.textContent = hasText
-        ? "Will combine with your prompt and generate"
-        : "Will convert image to prompt and generate";
-    }
-    els.generateBtn.disabled = !state.serverReady || state.generating || (!hasText && !hasImage);
+    const hasEnhanced = Boolean(els.enhancedPromptInput.value.trim());
+    const hasUploadedRef = Boolean(state.referenceImageId);
+
+    els.attachBtn.disabled = busy;
+    els.analyzeBtn.disabled = busy || !hasUploadedRef;
+    els.refReplaceBtn.disabled = busy || !hasUploadedRef;
+    els.refClearBtn.disabled = busy || (!hasUploadedRef && !state.uploadingRef);
+    els.enhancePromptBtn.disabled = busy || !hasUploadedRef;
+    els.strengthSlider.disabled = busy;
+    document.querySelectorAll(".ref-size-pill").forEach(function (btn) {
+      btn.disabled = busy;
+    });
+
+    els.refGenerateBtn.disabled = busy || !state.serverReady || !hasUploadedRef || (!hasEnhanced && !hasText);
+    els.generateBtn.disabled = busy || !state.serverReady || (!hasText && !hasUploadedRef);
+
+    els.analyzeBtn.textContent = state.analyzingRef ? "Analyzing..." : "Analyze Image";
+    els.enhancePromptBtn.textContent = state.enhancingPrompt ? "Enhancing..." : "Enhance Prompt";
+    els.refGenerateBtn.textContent = state.generating ? "Generating..." : "Generate Image";
   }
 
   async function checkStatus() {
@@ -586,25 +783,104 @@
     });
   }
 
-  async function submitGenerate(e) {
-    e.preventDefault();
-    if (!state.serverReady || state.generating) return;
+  async function analyzeReferenceImage() {
+    if (!state.referenceImageId || state.analyzingRef || state.generating || state.uploadingRef) return;
+    showNotice(els.generateError, "");
+    state.analyzingRef = true;
+    updateGenerateAvailability();
 
-    const prompt = els.promptInput.value.trim();
-    const refFile = state.referenceFile;
-    if (!prompt && !refFile) {
-      showNotice(els.generateError, "Write a prompt or attach a reference image first.");
+    const startedAt = Date.now();
+    els.refHint.textContent = "Analyzing image with SmolVLM... (0s)";
+    const timer = setInterval(function () {
+      const sec = Math.floor((Date.now() - startedAt) / 1000);
+      els.refHint.textContent = "Analyzing image with SmolVLM... (" + sec + "s)";
+    }, 1000);
+
+    try {
+      const res = await fetch("/api/image-analysis/analyze", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        credentials: "same-origin",
+        body: JSON.stringify({ image_id: state.referenceImageId })
+      });
+      if (res.status === 401) {
+        clearSession();
+        return;
+      }
+      const data = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        showNotice(els.generateError, data.error || "Image analysis failed.");
+        els.refHint.textContent = "Analysis failed";
+        return;
+      }
+      state.referenceAnalysis = data.analysis || null;
+      renderAnalysisCard(state.referenceAnalysis, data.elapsed_seconds);
+      els.refHint.textContent = "Analysis ready · Click Enhance Prompt or Generate";
+    } catch (_err) {
+      showNotice(els.generateError, "Network error while analyzing reference image.");
+    } finally {
+      clearInterval(timer);
+      state.analyzingRef = false;
+      updateGenerateAvailability();
+    }
+  }
+
+  async function enhanceReferencePrompt() {
+    if (!state.referenceImageId || state.enhancingPrompt || state.generating || state.analyzingRef) return;
+    showNotice(els.generateError, "");
+    state.enhancingPrompt = true;
+    updateGenerateAvailability();
+
+    try {
+      const payload = {
+        original_prompt: els.promptInput.value,
+        image_id: state.referenceImageId
+      };
+      if (state.referenceAnalysis) {
+        payload.analysis = state.referenceAnalysis;
+      }
+      const res = await fetch("/api/image-analysis/enhance-prompt", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        credentials: "same-origin",
+        body: JSON.stringify(payload)
+      });
+      if (res.status === 401) {
+        clearSession();
+        return;
+      }
+      const data = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        showNotice(els.generateError, data.error || "Could not enhance prompt.");
+        return;
+      }
+      els.enhancedPromptInput.value = data.enhanced_prompt || "";
+    } catch (_err) {
+      showNotice(els.generateError, "Network error while enhancing prompt.");
+    } finally {
+      state.enhancingPrompt = false;
+      updateGenerateAvailability();
+    }
+  }
+
+  async function submitGenerateWithReference() {
+    if (!state.serverReady || state.generating || !state.referenceImageId) return;
+
+    const originalPrompt = els.promptInput.value.trim();
+    const enhancedPrompt = els.enhancedPromptInput.value.trim();
+    const finalPrompt = enhancedPrompt || originalPrompt;
+    if (!finalPrompt) {
+      showNotice(els.generateError, "Write a prompt or click Enhance Prompt first.");
       return;
     }
 
-    const refDataUrl = await fileToDataUrl(refFile);
+    const strength = parseFloat(els.strengthSlider.value) || 0.55;
+    const size = state.referenceSize || 512;
+    const refPreviewSrc = state.referenceUrl;
 
     showNotice(els.generateError, "");
     state.generating = true;
     els.emptyStage.hidden = true;
-    els.promptInput.value = "";
-    autoResizeTextarea();
-    clearReferenceImage();
     updateGenerateAvailability();
 
     const pendingArticle = document.createElement("article");
@@ -612,15 +888,112 @@
 
     const promptBox = document.createElement("div");
     promptBox.className = "feed-prompt-box";
-    if (refDataUrl) {
+    if (refPreviewSrc) {
       const refImg = document.createElement("img");
       refImg.className = "feed-ref-thumb";
-      refImg.src = refDataUrl;
+      refImg.src = refPreviewSrc;
       refImg.alt = "Reference image";
       promptBox.appendChild(refImg);
     }
     const promptTxt = document.createElement("div");
-    promptTxt.textContent = prompt || "Reference image";
+    promptTxt.textContent = originalPrompt || finalPrompt;
+    promptBox.appendChild(promptTxt);
+
+    const genBox = document.createElement("div");
+    genBox.className = "generating-box";
+    const spinner = document.createElement("div");
+    spinner.className = "spinner";
+    const statusText = document.createElement("span");
+    statusText.className = "muted";
+    let seconds = 0;
+    const baseMsg = "Generating with reference (" + size + "x" + size + ", strength " + strength.toFixed(2) + ")";
+    statusText.textContent = baseMsg + "... (0s)";
+    genBox.appendChild(spinner);
+    genBox.appendChild(statusText);
+
+    pendingArticle.appendChild(promptBox);
+    pendingArticle.appendChild(genBox);
+    els.createFeed.appendChild(pendingArticle);
+    els.createFeed.scrollTop = els.createFeed.scrollHeight;
+
+    state.genTimer = setInterval(function () {
+      seconds += 1;
+      statusText.textContent = baseMsg + "... (" + seconds + "s)";
+    }, 1000);
+
+    try {
+      const res = await fetch("/api/image-generation/generate-with-reference", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        credentials: "same-origin",
+        body: JSON.stringify({
+          image_id: state.referenceImageId,
+          final_prompt: finalPrompt,
+          original_prompt: originalPrompt,
+          strength: strength,
+          width: size,
+          height: size
+        })
+      });
+      if (res.status === 401) {
+        clearSession();
+        return;
+      }
+      const data = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        pendingArticle.remove();
+        if (!els.createFeed.querySelector(".feed-item")) {
+          els.emptyStage.hidden = false;
+        }
+        showNotice(els.generateError, data.error || "Reference image generation failed.");
+        return;
+      }
+      pendingArticle.remove();
+      appendFeedItem(data, refPreviewSrc);
+      await loadWorkspaceData();
+    } catch (_err) {
+      pendingArticle.remove();
+      if (!els.createFeed.querySelector(".feed-item")) {
+        els.emptyStage.hidden = false;
+      }
+      showNotice(els.generateError, "Network error while generating image with reference.");
+    } finally {
+      clearInterval(state.genTimer);
+      state.genTimer = null;
+      state.generating = false;
+      updateGenerateAvailability();
+    }
+  }
+
+  async function submitGenerate(e) {
+    e.preventDefault();
+    if (!state.serverReady || state.generating) return;
+
+    if (state.referenceImageId) {
+      await submitGenerateWithReference();
+      return;
+    }
+
+    const prompt = els.promptInput.value.trim();
+    if (!prompt) {
+      showNotice(els.generateError, "Write a prompt or attach a reference image first.");
+      return;
+    }
+
+    showNotice(els.generateError, "");
+    state.generating = true;
+    els.emptyStage.hidden = true;
+    els.promptInput.value = "";
+    autoResizeTextarea();
+    updateGenerateAvailability();
+
+    const pendingArticle = document.createElement("article");
+    pendingArticle.className = "feed-item";
+
+    const promptBox = document.createElement("div");
+    promptBox.className = "feed-prompt-box";
+    const promptTxt = document.createElement("div");
+    promptTxt.textContent = prompt;
     promptBox.appendChild(promptTxt);
 
     const genBox = document.createElement("div");
@@ -632,7 +1005,7 @@
     const statusText = document.createElement("span");
     statusText.className = "muted";
     let seconds = 0;
-    const baseMsg = refFile ? "Converting image to prompt & generating" : "Generating image";
+    const baseMsg = "Generating image";
     statusText.textContent = baseMsg + "... (0s)";
 
     genBox.appendChild(spinner);
@@ -648,25 +1021,12 @@
     }, 1000);
 
     try {
-      let res;
-      if (refFile) {
-        const formData = new FormData();
-        formData.append("image", refFile, refFile.name || "reference.png");
-        formData.append("prompt", prompt);
-        res = await fetch("/api/generate", {
-          method: "POST",
-          headers: authHeaders(),
-          credentials: "same-origin",
-          body: formData
-        });
-      } else {
-        res = await fetch("/api/generate", {
-          method: "POST",
-          headers: authHeaders({ "Content-Type": "application/json" }),
-          credentials: "same-origin",
-          body: JSON.stringify({ prompt: prompt })
-        });
-      }
+      const res = await fetch("/api/generate", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        credentials: "same-origin",
+        body: JSON.stringify({ prompt: prompt })
+      });
 
       if (res.status === 401) {
         clearSession();
@@ -680,13 +1040,12 @@
         }
         els.promptInput.value = prompt;
         autoResizeTextarea();
-        if (refFile) setReferenceImage(refFile);
         showNotice(els.generateError, data.error || "Image generation failed.");
         return;
       }
 
       pendingArticle.remove();
-      appendFeedItem(data, refDataUrl);
+      appendFeedItem(data, "");
       await loadWorkspaceData();
     } catch (_err) {
       pendingArticle.remove();
@@ -695,7 +1054,6 @@
       }
       els.promptInput.value = prompt;
       autoResizeTextarea();
-      if (refFile) setReferenceImage(refFile);
       showNotice(els.generateError, "Network error while generating image.");
     } finally {
       clearInterval(state.genTimer);
@@ -885,13 +1243,40 @@
       els.refFileInput.click();
     });
 
+    els.refReplaceBtn.addEventListener("click", function () {
+      els.refFileInput.click();
+    });
+
+    els.analyzeBtn.addEventListener("click", analyzeReferenceImage);
+    els.enhancePromptBtn.addEventListener("click", enhanceReferencePrompt);
+    els.refGenerateBtn.addEventListener("click", submitGenerateWithReference);
+
+    els.enhancedPromptInput.addEventListener("input", updateGenerateAvailability);
+
+    els.strengthSlider.addEventListener("input", function () {
+      const val = parseFloat(els.strengthSlider.value) || 0.55;
+      els.strengthValue.textContent = val.toFixed(2);
+    });
+
+    document.querySelectorAll(".ref-size-pill").forEach(function (pill) {
+      pill.addEventListener("click", function () {
+        const size = parseInt(pill.dataset.size, 10) || 512;
+        state.referenceSize = size;
+        document.querySelectorAll(".ref-size-pill").forEach(function (other) {
+          other.classList.toggle("active", other === pill);
+        });
+      });
+    });
+
     els.refFileInput.addEventListener("change", function () {
       if (els.refFileInput.files && els.refFileInput.files[0]) {
         setReferenceImage(els.refFileInput.files[0]);
       }
     });
 
-    els.refClearBtn.addEventListener("click", clearReferenceImage);
+    els.refClearBtn.addEventListener("click", function () {
+      clearReferenceImage(true);
+    });
 
     els.promptInput.addEventListener("paste", function (e) {
       const items = (e.clipboardData && e.clipboardData.items) || [];
