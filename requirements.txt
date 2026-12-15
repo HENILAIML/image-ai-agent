@@ -10,8 +10,9 @@ diffusers>=0.36
 transformers
 accelerate
 peft
-sentencepiece
-protobuf
 huggingface_hub
 pillow
 numpy
+opencv-python
+pypdf
+python-docx

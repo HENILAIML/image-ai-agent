@@ -3,24 +3,26 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Image Studio</title>
+  <title>HK DigiVerse AI Studio</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='logo.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='shared.css') }}">
 </head>
-<body data-initial-view="{{ initial_view|default('') }}">
+<body>
   <!-- AUTH VIEW (LOGIN / REGISTER) -->
-  <section id="auth-screen" class="auth-screen" hidden>
+  <section id="auth-screen" class="auth-screen">
+    <button type="button" class="btn btn-outline btn-sm auth-theme-btn" id="auth-theme-btn" aria-label="Switch black or white theme">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 3a9 9 0 0 0 0 18V3z" fill="currentColor"/>
+      </svg>
+      <span class="theme-label">White theme</span>
+    </button>
     <div class="auth-card">
       <div class="auth-brand">
-        <svg class="studio-logo studio-logo-lg" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-          <rect x="2.5" y="2.5" width="31" height="31" rx="9" stroke="currentColor" stroke-width="2"/>
-          <path d="M18 7.5L20.7 15.3L28.5 18L20.7 20.7L18 28.5L15.3 20.7L7.5 18L15.3 15.3L18 7.5Z" fill="currentColor"/>
-          <circle cx="18" cy="18" r="2.4" fill="#000000"/>
-          <circle cx="27.5" cy="8.5" r="1.6" fill="currentColor"/>
-        </svg>
+        <img class="studio-logo studio-logo-lg" src="{{ url_for('static', filename='logo.png') }}" alt="HK DigiVerse AI Studio logo">
         <div>
-          <h1 class="auth-title">Image Studio</h1>
-          <p class="auth-subtitle" id="auth-subtitle">Sign in to your monochrome workspace</p>
+          <h1 class="auth-title">HK DigiVerse AI Studio</h1>
+          <p class="auth-subtitle" id="auth-subtitle">Sign in to HK DigiVerse AI Studio</p>
         </div>
       </div>
 
@@ -39,14 +41,34 @@
 
         <div class="field">
           <label for="auth-password">Password</label>
-          <input
-            type="password"
-            id="auth-password"
-            name="password"
-            autocomplete="current-password"
-            placeholder="Enter password"
-            required
-          >
+          <div class="password-wrap">
+            <input
+              type="password"
+              id="auth-password"
+              name="password"
+              autocomplete="current-password"
+              placeholder="Enter password"
+              required
+            >
+            <button
+              type="button"
+              class="password-eye-btn"
+              id="toggle-password-btn"
+              aria-label="Show password"
+              aria-pressed="false"
+              title="Show password"
+            >
+              <svg class="eye-open" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/>
+                <circle cx="12" cy="12" r="3"/>
+              </svg>
+              <svg class="eye-closed" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" hidden>
+                <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.8 21.8 0 0 1 5.06-5.94"/>
+                <path d="M9.9 4.24A10.94 10.94 0 0 1 12 5c7 0 11 7 11 7a21.7 21.7 0 0 1-3.17 4.26"/>
+                <path d="M1 1l22 22"/>
+              </svg>
+            </button>
+          </div>
         </div>
 
         <p class="notice-banner" id="auth-error" role="alert" hidden></p>
@@ -78,13 +100,8 @@
     <aside class="sidebar" id="sidebar" aria-label="Workspace navigation">
       <div class="sidebar-top">
         <div class="brand-row">
-          <svg class="studio-logo" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <rect x="2.5" y="2.5" width="31" height="31" rx="9" stroke="currentColor" stroke-width="2"/>
-            <path d="M18 7.5L20.7 15.3L28.5 18L20.7 20.7L18 28.5L15.3 20.7L7.5 18L15.3 15.3L18 7.5Z" fill="currentColor"/>
-            <circle cx="18" cy="18" r="2.4" fill="#000000"/>
-            <circle cx="27.5" cy="8.5" r="1.6" fill="currentColor"/>
-          </svg>
-          <span class="brand-name">Image Studio</span>
+          <img class="studio-logo" src="{{ url_for('static', filename='logo.png') }}" alt="HK DigiVerse AI Studio logo">
+          <span class="brand-name">HK DigiVerse AI Studio</span>
         </div>
         <button type="button" class="icon-btn mobile-only" id="sidebar-close" aria-label="Close sidebar">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -93,42 +110,22 @@
         </button>
       </div>
 
-      <!-- Primary Left Navigation -->
-      <nav class="sidebar-nav" aria-label="Primary navigation">
-        <span class="nav-group-label">Workspace</span>
-        <button type="button" class="nav-item" id="nav-dashboard" data-route="dashboard">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <rect x="3" y="3" width="7" height="7" rx="1.5"/>
-            <rect x="14" y="3" width="7" height="7" rx="1.5"/>
-            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
-            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
-          </svg>
-          <span>Dashboard</span>
-        </button>
-
+      <nav class="sidebar-nav" aria-label="Pages">
         <button type="button" class="nav-item active" id="nav-create" data-route="create">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <path d="M12 5v14M5 12h14"/>
           </svg>
-          <span>Image Generation</span>
+          <span>New Generation</span>
         </button>
 
-        <button type="button" class="nav-item" id="nav-analyze" data-route="analyze">
+        <button type="button" class="nav-item" id="nav-analyzer" data-route="analyzer">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <circle cx="11" cy="11" r="7"/>
-            <path d="M21 21l-4.35-4.35"/>
+            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/>
+            <circle cx="12" cy="12" r="3"/>
           </svg>
-          <span>Image Analysis</span>
+          <span>Image Analyzer</span>
         </button>
 
-        <button type="button" class="nav-item" id="nav-help" data-route="help">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-          </svg>
-          <span>Helping Agent</span>
-        </button>
-
-        <span class="nav-group-label">My Library</span>
         <button type="button" class="nav-item" id="nav-gallery" data-route="gallery">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <rect x="3" y="3" width="18" height="18" rx="2"/>
@@ -139,17 +136,25 @@
           <span class="nav-badge" id="gallery-badge">0</span>
         </button>
 
-        <div class="nav-admin-group" id="nav-admin-group" hidden>
-          <span class="nav-group-label">Administration</span>
-          <button type="button" class="nav-item" id="nav-rag-admin" data-route="rag-admin">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-              <path d="M14 2v6h6"/>
-              <path d="M16 13H8M16 17H8M10 9H8"/>
-            </svg>
-            <span>Admin RAG</span>
-          </button>
-        </div>
+        <button type="button" class="nav-item" id="nav-help" data-route="help">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
+            <line x1="12" y1="17" x2="12.01" y2="17"/>
+          </svg>
+          <span>Help Agent</span>
+        </button>
+
+        <!-- Admin-only navigation tab (hidden & blocked for normal users) -->
+        <button type="button" class="nav-item" id="nav-admin" data-route="admin" hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <line x1="12" y1="18" x2="12" y2="12"/>
+            <line x1="9" y1="15" x2="15" y2="15"/>
+          </svg>
+          <span>Admin RAG</span>
+        </button>
       </nav>
 
       <!-- Recent Prompts (up to 20 prompts sent by the user) -->
@@ -169,7 +174,7 @@
           <div class="user-avatar" id="user-avatar" aria-hidden="true">U</div>
           <div class="user-meta">
             <span class="user-name" id="user-name">User</span>
-            <span class="user-role" id="user-role">Member</span>
+            <span class="user-role" id="user-role">User</span>
           </div>
           <button type="button" class="btn btn-outline btn-sm" id="logout-btn">Log out</button>
         </div>
@@ -180,14 +185,21 @@
     <div class="main-area">
       <header class="workspace-header">
         <div class="header-left">
-          <button type="button" class="icon-btn sidebar-toggle-btn" id="sidebar-toggle-btn" aria-label="Hide sidebar" aria-expanded="true" title="Hide or show sidebar">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M15 18l-6-6 6-6"/>
+          <button type="button" class="icon-btn mobile-only" id="sidebar-open" aria-label="Open sidebar">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 6h18M3 12h18M3 18h18"/>
             </svg>
           </button>
+          <span class="page-heading" id="page-heading">New Generation</span>
         </div>
         <div class="header-right">
-          <button type="button" class="btn btn-outline btn-sm theme-toggle-btn" id="theme-toggle-btn" aria-pressed="false" title="Switch between Black and White theme">White theme</button>
+          <button type="button" class="btn btn-outline btn-sm theme-toggle-btn" id="theme-toggle-btn" aria-label="Switch black or white theme">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M12 3a9 9 0 0 0 0 18V3z" fill="currentColor"/>
+            </svg>
+            <span class="theme-label">White theme</span>
+          </button>
           <div class="status-pill" id="status-pill" role="status">
             <span class="status-dot" id="status-dot"></span>
             <span id="status-text">Checking model...</span>
@@ -195,200 +207,59 @@
         </div>
       </header>
 
-      <!-- PAGE 0: DASHBOARD OVERVIEW -->
-      <main id="page-dashboard" class="page page-scroll" hidden>
-        <div class="workspace-container">
-          <div class="page-intro">
-            <div>
-              <h2 id="dash-portal-title">Members Dashboard</h2>
-              <p id="dash-portal-subtitle">Live readiness of AI modules, Helping Agent onboarding guide, and your recent creations.</p>
-            </div>
-            <div class="analyze-action-row">
-              <a class="btn btn-outline btn-sm" id="dash-member-link" href="/member">Member Portal</a>
-              <a class="btn btn-outline btn-sm" id="dash-admin-link" href="/admin" hidden>Admin Portal</a>
-              <button type="button" class="btn btn-outline btn-sm" id="dash-refresh-btn">Refresh status</button>
-              <button type="button" class="btn btn-primary btn-sm" id="dash-open-create-btn">New Image</button>
-              <button type="button" class="btn btn-outline btn-sm" id="dash-open-help-btn">Helping Agent</button>
-              <button type="button" class="btn btn-outline btn-sm" id="dash-open-analyze-btn">Analyze Image</button>
-              <button type="button" class="btn btn-outline btn-sm" id="dash-open-rag-admin-btn" hidden>Admin RAG</button>
-            </div>
-          </div>
-
-          <p class="notice-banner" id="dash-error" role="alert" hidden></p>
-
-          <div class="dash-grid" id="dash-cards">
-            <article class="studio-card">
-              <div class="studio-card-head">
-                <span class="studio-card-label">Image Generation</span>
-                <span class="status-tag" id="dash-gen-badge">Checking</span>
-              </div>
-              <div class="studio-card-value" id="dash-gen-title">Flux.2 Klein</div>
-              <div class="studio-card-meta" id="dash-gen-meta">Checking pipeline status...</div>
-            </article>
-
-            <article class="studio-card">
-              <div class="studio-card-head">
-                <span class="studio-card-label">AI Image Analysis</span>
-                <span class="status-tag" id="dash-ana-badge">Standby</span>
-              </div>
-              <div class="studio-card-value" id="dash-ana-title">SmolVLM-500M</div>
-              <div class="studio-card-meta" id="dash-ana-meta">Lazy-loaded on first Analyze call.</div>
-            </article>
-
-            <article class="studio-card">
-              <div class="studio-card-head">
-                <span class="studio-card-label">Helping Agent (RAG)</span>
-                <span class="status-tag is-ready" id="dash-rag-badge">Standby</span>
-              </div>
-              <div class="studio-card-value" id="dash-rag-title">Knowledge Assistant</div>
-              <div class="studio-card-meta" id="dash-rag-meta">Ask how the workspace works using indexed guides.</div>
-              <div class="analyze-action-row" style="margin-top:8px;">
-                <button type="button" class="btn btn-primary btn-sm" id="dash-card-help-btn">Ask Helping Agent</button>
-                <button type="button" class="btn btn-outline btn-sm" id="dash-card-rag-admin-btn" hidden>Manage PDFs</button>
-              </div>
-            </article>
-
-            <article class="studio-card">
-              <div class="studio-card-head">
-                <span class="studio-card-label">Queue &amp; Storage</span>
-                <span class="status-tag" id="dash-lock-badge">Idle</span>
-              </div>
-              <div class="studio-card-value" id="dash-db-value">Ready</div>
-              <div class="studio-card-meta" id="dash-lock-meta">Serialized AI lock prevents OOM overlap.</div>
-            </article>
-
-            <article class="studio-card">
-              <div class="studio-card-head">
-                <span class="studio-card-label">My Library</span>
-                <span class="status-tag is-ready" id="dash-lib-badge">Active</span>
-              </div>
-              <div class="studio-card-value" id="dash-lib-value">0 images</div>
-              <div class="studio-card-meta" id="dash-lib-meta">0 saved prompts</div>
-            </article>
-          </div>
-
-          <section aria-labelledby="dash-recent-heading">
-            <div class="dash-section-head">
-              <h3 id="dash-recent-heading">Recent Creations</h3>
-              <button type="button" class="btn btn-outline btn-sm" id="dash-open-gallery-btn">View all in Gallery</button>
-            </div>
-            <div class="empty-panel" id="dash-recent-empty" hidden>
-              No generated images yet. Start in Image Generation or analyze a reference photo.
-            </div>
-            <div class="dash-recent-grid" id="dash-recent-grid"></div>
-          </section>
-        </div>
-      </main>
-
-      <!-- PAGE 1: CLEAN PROMPT GENERATION VIEW -->
+      <!-- PAGE 1: CREATE (PHOTO OR VIDEO + QUEUE + STOP/EDIT) -->
       <main id="page-create" class="page page-create">
+        <div class="preflight-wrap" id="preflight-wrap" hidden>
+          <p class="notice-banner preflight-banner" id="preflight-banner" role="alert"></p>
+        </div>
+
         <div class="create-scroll" id="create-feed" aria-live="polite">
           <div class="empty-stage" id="empty-stage">
-            <svg class="studio-logo studio-logo-xl empty-logo" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <rect x="2.5" y="2.5" width="31" height="31" rx="9" stroke="currentColor" stroke-width="2"/>
-              <path d="M18 7.5L20.7 15.3L28.5 18L20.7 20.7L18 28.5L15.3 20.7L7.5 18L15.3 15.3L18 7.5Z" fill="currentColor"/>
-              <circle cx="18" cy="18" r="2.4" fill="#000000"/>
-              <circle cx="27.5" cy="8.5" r="1.6" fill="currentColor"/>
-            </svg>
-            <h2>Create with a prompt</h2>
+            <img class="studio-logo studio-logo-xl empty-logo" src="{{ url_for('static', filename='logo.png') }}" alt="HK DigiVerse AI Studio logo">
+            <h2>HK DigiVerse AI Studio</h2>
             <p class="muted empty-desc">
-              Write what you want to see. Any dimensions in your prompt are used automatically, or 1024 × 1024 by default.
+              Create AI Photos &amp; Videos. Select <strong>Photo</strong> or <strong>Video</strong> below, write your prompt, or attach a reference photo.
             </p>
-            <div class="starter-prompts" id="starter-prompts">
-              <button type="button" class="starter-chip" data-prompt="Minimalist brutalist concrete studio bathed in soft morning sunlight">
-                Brutalist concrete studio in morning light
-              </button>
-              <button type="button" class="starter-chip" data-prompt="Monochrome editorial portrait with dramatic rim lighting and crisp shadows">
-                Monochrome editorial portrait
-              </button>
-              <button type="button" class="starter-chip" data-prompt="Cinematic rain-soaked city street at midnight with reflections">
-                Rain-soaked city street at midnight
-              </button>
-            </div>
           </div>
         </div>
 
         <div class="composer-wrap">
-          <p class="notice-banner composer-error" id="generate-error" role="alert" hidden></p>
-
-          <div class="ref-workspace-panel" id="ref-workspace-panel" hidden>
-            <div class="ref-analysis-card" id="ref-analysis-card" hidden>
-              <div class="ref-card-head">
-                <span class="ref-card-title">AI Image Analysis</span>
-                <span class="muted ref-card-time" id="ref-analysis-time"></span>
-              </div>
-              <p class="ref-analysis-desc" id="ref-analysis-desc"></p>
-              <div class="ref-analysis-grid">
-                <div class="ref-analysis-row" id="ref-row-objects" hidden>
-                  <span class="ref-row-label">Objects</span>
-                  <div class="ref-chip-list" id="ref-chips-objects"></div>
-                </div>
-                <div class="ref-analysis-row" id="ref-row-products" hidden>
-                  <span class="ref-row-label">Products</span>
-                  <div class="ref-chip-list" id="ref-chips-products"></div>
-                </div>
-                <div class="ref-analysis-row" id="ref-row-colors" hidden>
-                  <span class="ref-row-label">Main Colors</span>
-                  <div class="ref-chip-list" id="ref-chips-colors"></div>
-                </div>
-                <div class="ref-analysis-row" id="ref-row-background" hidden>
-                  <span class="ref-row-label">Background</span>
-                  <span class="ref-row-text" id="ref-text-background"></span>
-                </div>
-                <div class="ref-analysis-row" id="ref-row-characteristics" hidden>
-                  <span class="ref-row-label">Characteristics</span>
-                  <div class="ref-chip-list" id="ref-chips-characteristics"></div>
-                </div>
-                <div class="ref-analysis-row" id="ref-row-composition" hidden>
-                  <span class="ref-row-label">Composition</span>
-                  <span class="ref-row-text" id="ref-text-composition"></span>
-                </div>
-              </div>
+          <!-- Run Queue Strip (Active & Queued Jobs with Stop / Edit) -->
+          <div class="queue-strip" id="queue-strip" hidden>
+            <div class="queue-strip-header">
+              <span class="queue-title" id="queue-title">Run Queue</span>
             </div>
-
-            <div class="ref-controls-card" id="ref-controls-card">
-              <div class="ref-controls-top">
-                <button type="button" class="btn btn-outline btn-sm" id="enhance-prompt-btn">Enhance Prompt</button>
-                <div class="ref-strength-wrap">
-                  <label for="strength-slider" class="ref-control-label">
-                    Reference Strength: <strong id="strength-value">0.55</strong>
-                    <span class="muted">(lower = closer to reference)</span>
-                  </label>
-                  <input type="range" id="strength-slider" min="0.10" max="0.95" step="0.05" value="0.55">
-                </div>
-                <div class="ref-size-pills" role="group" aria-label="Reference output size">
-                  <button type="button" class="btn btn-outline btn-sm ref-size-pill active" data-size="512" aria-pressed="true">512px (CPU)</button>
-                  <button type="button" class="btn btn-outline btn-sm ref-size-pill" data-size="1024" aria-pressed="false">1024px</button>
-                </div>
-              </div>
-
-              <div class="ref-enhanced-wrap">
-                <label for="enhanced-prompt-input" class="ref-control-label">Enhanced Prompt (editable, sent to generation)</label>
-                <textarea id="enhanced-prompt-input" rows="2" placeholder="Click Enhance Prompt or write your own final prompt..."></textarea>
-              </div>
-
-              <div class="ref-controls-actions">
-                <button type="button" class="btn btn-primary btn-sm" id="ref-generate-btn">Generate Image</button>
-              </div>
-            </div>
+            <div class="queue-list" id="queue-list"></div>
           </div>
+
+          <p class="notice-banner composer-error" id="generate-error" role="alert" hidden></p>
 
           <form class="composer-bar" id="generate-form">
             <div class="ref-preview-row" id="ref-preview-row" hidden>
               <img class="ref-thumb" id="ref-thumb" src="" alt="Reference preview">
               <div class="ref-meta">
-                <span class="ref-name" id="ref-name">Reference image</span>
-                <span class="ref-hint muted" id="ref-hint">Click Analyze Image, enhance prompt, and generate</span>
+                <span class="ref-name" id="ref-name">Reference photo</span>
+                <span class="ref-hint muted" id="ref-hint">Analyzing image into prompt...</span>
               </div>
-              <div class="ref-preview-actions">
-                <button type="button" class="btn btn-outline btn-sm" id="analyze-btn">Analyze Image</button>
-                <button type="button" class="btn btn-outline btn-sm" id="ref-replace-btn">Replace</button>
-                <button type="button" class="btn btn-outline btn-sm" id="ref-clear-btn" aria-label="Remove reference image">Remove</button>
+              <button type="button" class="btn btn-outline btn-sm" id="ref-copy-prompt-btn" hidden>Copy</button>
+              <button type="button" class="btn btn-outline btn-sm" id="ref-use-prompt-btn" hidden>Use prompt</button>
+              <button type="button" class="icon-btn ref-clear-btn" id="ref-clear-btn" aria-label="Remove reference photo">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M18 6L6 18M6 6l12 12"/>
+                </svg>
+              </button>
+            </div>
+
+            <div class="composer-top-controls">
+              <span class="mode-prompt-label" id="mode-prompt-label">Output type:</span>
+              <div class="media-toggle" id="media-toggle" role="group" aria-label="Select Photo or Video">
+                <button type="button" class="media-btn" id="media-photo-btn" data-media="photo" aria-pressed="false">Photo</button>
+                <button type="button" class="media-btn" id="media-video-btn" data-media="video" aria-pressed="false">Video</button>
               </div>
             </div>
 
             <div class="composer-input-row">
-              <input type="file" id="ref-file-input" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden>
+              <input type="file" id="ref-file-input" accept="image/*" hidden>
               <button
                 type="button"
                 class="attach-btn"
@@ -404,9 +275,9 @@
               <textarea
                 id="prompt-input"
                 rows="1"
-                placeholder="Describe an image..."
+                placeholder="Choose Photo or Video above, then describe it..."
               ></textarea>
-              <button type="submit" class="send-btn" id="generate-btn" aria-label="Generate image" disabled>
+              <button type="submit" class="send-btn" id="generate-btn" aria-label="Generate" disabled>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                   <path d="M12 19V5M5 12l7-7 7 7"/>
                 </svg>
@@ -416,126 +287,72 @@
         </div>
       </main>
 
-      <!-- PAGE 2: DEDICATED IMAGE ANALYSIS & REFERENCE STUDIO -->
-      <main id="page-analyze" class="page page-scroll" hidden>
-        <div class="workspace-container">
-          <div class="page-intro">
-            <div>
-              <h2>AI Image Analysis &amp; Reference Generation</h2>
-              <p>Upload a JPG, PNG, or WEBP image, extract structured visual traits with SmolVLM, and generate variations.</p>
+      <!-- PAGE 1B: IMAGE ANALYZER (PHOTOS -> PROMPTS WITH COPY & PASTE) -->
+      <main id="page-analyzer" class="page page-analyzer" hidden>
+        <div class="analyzer-scroll" id="analyzer-feed" aria-live="polite">
+          <div class="empty-stage analyzer-empty" id="analyzer-empty">
+            <img class="studio-logo studio-logo-xl empty-logo" src="{{ url_for('static', filename='logo.png') }}" alt="HK DigiVerse AI Studio logo">
+            <h2>Image Analyzer</h2>
+            <p class="muted empty-desc">
+              Upload, drag &amp; drop, or paste photos below and send them to convert into detailed prompts with one-click Copy and Paste.
+            </p>
+            <div class="analyzer-drop-actions">
+              <button type="button" class="btn btn-primary" id="analyzer-empty-upload-btn">Select Photos</button>
+              <button type="button" class="btn btn-outline" id="analyzer-empty-paste-btn">Paste Photo</button>
             </div>
           </div>
+        </div>
 
-          <p class="notice-banner" id="analyze-error" role="alert" hidden></p>
+        <div class="composer-wrap analyzer-composer-wrap">
+          <p class="notice-banner composer-error" id="analyzer-error" role="alert" hidden></p>
 
-          <div class="analyze-layout">
-            <section class="studio-card" aria-label="Reference upload">
-              <div class="studio-card-head">
-                <span class="studio-card-label">1. Reference Image</span>
-                <span class="muted ref-card-time" id="analyze-file-meta">Max 5 MB · JPG, PNG, WEBP</span>
-              </div>
+          <form class="composer-bar analyzer-bar" id="analyzer-form">
+            <div class="analyzer-preview-row" id="analyzer-preview-row" hidden>
+              <div class="analyzer-thumb-list" id="analyzer-thumb-list"></div>
+              <button type="button" class="btn btn-outline btn-sm" id="analyzer-clear-btn">Clear</button>
+            </div>
 
-              <input type="file" id="analyze-file-input" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden>
-              <div class="dropzone-box" id="analyze-dropzone" tabindex="0" role="button" aria-label="Upload or drop a reference image">
-                <img class="analyze-preview-img" id="analyze-preview-img" src="" alt="Uploaded reference preview" hidden>
-                <div id="analyze-drop-hint">
-                  <p style="margin:0 0 6px 0;font-weight:500;">Click or drag &amp; drop a reference photo</p>
-                  <p class="muted" style="margin:0;font-size:0.8rem;">EXIF metadata is stripped automatically before analysis</p>
-                </div>
-              </div>
-
-              <div class="analyze-action-row">
-                <button type="button" class="btn btn-primary btn-sm" id="analyze-page-btn" disabled>Analyze Image</button>
-                <button type="button" class="btn btn-outline btn-sm" id="analyze-replace-btn" disabled>Replace</button>
-                <button type="button" class="btn btn-outline btn-sm" id="analyze-remove-btn" disabled>Remove</button>
-              </div>
-            </section>
-
-            <section class="studio-card" aria-label="Analysis and prompt studio">
-              <div class="studio-card-head">
-                <span class="studio-card-label">2. Structured Analysis &amp; Prompt Studio</span>
-                <span class="muted ref-card-time" id="analyze-page-time"></span>
-              </div>
-
-              <div class="empty-panel" id="analyze-empty-result">
-                Upload an image and click <strong>Analyze Image</strong> to inspect description, objects, colors, and composition.
-              </div>
-
-              <div class="ref-analysis-grid" id="analyze-page-result" hidden>
-                <p class="ref-analysis-desc" id="analyze-page-desc"></p>
-                <div class="ref-analysis-row" id="analyze-row-objects" hidden>
-                  <span class="ref-row-label">Objects</span>
-                  <div class="ref-chip-list" id="analyze-chips-objects"></div>
-                </div>
-                <div class="ref-analysis-row" id="analyze-row-products" hidden>
-                  <span class="ref-row-label">Products</span>
-                  <div class="ref-chip-list" id="analyze-chips-products"></div>
-                </div>
-                <div class="ref-analysis-row" id="analyze-row-colors" hidden>
-                  <span class="ref-row-label">Main Colors</span>
-                  <div class="ref-chip-list" id="analyze-chips-colors"></div>
-                </div>
-                <div class="ref-analysis-row" id="analyze-row-background" hidden>
-                  <span class="ref-row-label">Background</span>
-                  <span class="ref-row-text" id="analyze-text-background"></span>
-                </div>
-                <div class="ref-analysis-row" id="analyze-row-characteristics" hidden>
-                  <span class="ref-row-label">Characteristics</span>
-                  <div class="ref-chip-list" id="analyze-chips-characteristics"></div>
-                </div>
-                <div class="ref-analysis-row" id="analyze-row-composition" hidden>
-                  <span class="ref-row-label">Composition</span>
-                  <span class="ref-row-text" id="analyze-text-composition"></span>
-                </div>
-              </div>
-
-              <div class="field">
-                <label for="analyze-original-prompt">Original Prompt (kept unchanged)</label>
-                <textarea class="analyze-prompt-box" id="analyze-original-prompt" rows="2" placeholder="Describe changes or target scene..."></textarea>
-              </div>
-
-              <div class="analyze-action-row">
-                <button type="button" class="btn btn-outline btn-sm" id="analyze-enhance-btn" disabled>Enhance Prompt</button>
-                <button type="button" class="btn btn-outline btn-sm" id="analyze-open-create-btn" disabled>Open in Image Generation</button>
-              </div>
-
-              <div class="field">
-                <label for="analyze-enhanced-prompt">Enhanced Prompt (editable, sent to generation)</label>
-                <textarea class="analyze-prompt-box" id="analyze-enhanced-prompt" rows="2" placeholder="Click Enhance Prompt or write your final prompt..."></textarea>
-              </div>
-
-              <div class="ref-controls-top">
-                <div class="ref-strength-wrap">
-                  <label for="analyze-strength-slider" class="ref-control-label">
-                    Reference Strength: <strong id="analyze-strength-value">0.55</strong>
-                  </label>
-                  <input type="range" id="analyze-strength-slider" min="0.10" max="0.95" step="0.05" value="0.55">
-                </div>
-                <div class="ref-size-pills" role="group" aria-label="Analysis page output size">
-                  <button type="button" class="btn btn-outline btn-sm analyze-size-pill active" data-size="512" aria-pressed="true">512px (CPU)</button>
-                  <button type="button" class="btn btn-outline btn-sm analyze-size-pill" data-size="1024" aria-pressed="false">1024px</button>
-                </div>
-              </div>
-
-              <div class="analyze-action-row">
-                <button type="button" class="btn btn-primary btn-sm" id="analyze-generate-btn" disabled>Generate Image</button>
-                <span class="muted ref-card-time" id="analyze-gen-status"></span>
-              </div>
-
-              <div class="analyze-result-preview" id="analyze-result-box" hidden>
-                <img id="analyze-result-img" src="" alt="Generated reference output">
-                <div class="analyze-action-row">
-                  <a class="btn btn-primary btn-sm" id="analyze-result-download" href="#" download>Download</a>
-                  <button type="button" class="btn btn-outline btn-sm" id="analyze-view-gallery-btn">Open Gallery</button>
-                </div>
-              </div>
-            </section>
-          </div>
+            <div class="composer-input-row">
+              <input type="file" id="analyzer-file-input" accept="image/*" multiple hidden>
+              <button
+                type="button"
+                class="attach-btn"
+                id="analyzer-attach-btn"
+                title="Upload photos"
+                aria-label="Upload photos"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 5v14M5 12h14"/>
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="btn btn-outline btn-sm analyzer-paste-pill"
+                id="analyzer-paste-btn"
+                title="Paste photo from clipboard"
+              >
+                Paste
+              </button>
+              <label for="analyzer-note-input" class="sr-only">Optional focus note for analyzer</label>
+              <input
+                type="text"
+                class="analyzer-note-input"
+                id="analyzer-note-input"
+                placeholder="Attach, drop, or paste photos (optional note: style/focus)..."
+                autocomplete="off"
+              >
+              <button type="submit" class="send-btn" id="analyzer-send-btn" aria-label="Analyze photos" disabled>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M12 19V5M5 12l7-7 7 7"/>
+                </svg>
+              </button>
+            </div>
+          </form>
         </div>
       </main>
 
-      <!-- PAGE 3: GALLERY VIEW -->
-      <main id="page-gallery" class="page page-scroll page-gallery" hidden>
+      <!-- PAGE 2: GALLERY (STORED PHOTOS + RECORDED VIDEOS) -->
+      <main id="page-gallery" class="page page-gallery" hidden>
         <div class="gallery-toolbar">
           <div class="search-box">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -543,164 +360,102 @@
               <path d="M21 21l-4.35-4.35"/>
             </svg>
             <label for="gallery-search" class="sr-only">Filter gallery by prompt</label>
-            <input type="search" id="gallery-search" placeholder="Search stored images by prompt...">
+            <input type="search" id="gallery-search" placeholder="Search photos & recorded videos by prompt...">
           </div>
-          <span class="muted" id="gallery-count">0 images</span>
+          <div class="gallery-filters" role="group" aria-label="Filter media type">
+            <button type="button" class="filter-pill active" data-filter="all">All</button>
+            <button type="button" class="filter-pill" data-filter="photo">Photos</button>
+            <button type="button" class="filter-pill" data-filter="video">Videos</button>
+          </div>
+          <span class="muted" id="gallery-count">0 items</span>
         </div>
 
         <p class="notice-banner" id="gallery-error" role="alert" hidden></p>
 
         <div class="gallery-empty" id="gallery-empty" hidden>
-          <p class="muted">No stored images yet. Generate an image to see it here.</p>
+          <p class="muted">No stored photos or videos yet. Generate one to see it here.</p>
         </div>
 
         <div class="gallery-grid" id="gallery-grid"></div>
       </main>
 
-      <!-- PAGE 4: MEMBERS HELPING AGENT (GROUNDED RAG Q&A) -->
-      <main id="page-help" class="page page-scroll" hidden>
-        <div class="workspace-container">
-          <div class="page-intro">
-            <div>
-              <h2>Helping Agent</h2>
-              <p>New to the workspace or need policy/workflow guidance? Ask questions answered strictly from indexed company documents.</p>
-            </div>
-            <div class="analyze-action-row">
-              <button type="button" class="btn btn-outline btn-sm" id="help-new-chat-btn">New Session</button>
-            </div>
+      <!-- PAGE 3: USER HELP AGENT (READ-ONLY RAG Q&A, NO UPLOAD PERMISSIONS) -->
+      <main id="page-help" class="page page-help" hidden>
+        <div class="help-container">
+          <div class="help-header-card">
+            <h2>Help Assistant</h2>
+            <p class="muted">
+              Answers strictly from administrator-uploaded documentation so responses never guess or hallucinate.
+            </p>
           </div>
 
-          <p class="notice-banner" id="help-error" role="alert" hidden></p>
-
-          <div class="help-layout">
-            <aside class="studio-card help-history-panel" aria-label="Help sessions">
-              <div class="studio-card-head">
-                <span class="studio-card-label">Help Sessions</span>
-              </div>
-              <div class="help-conv-list" id="help-conv-list">
-                <p class="muted" id="help-conv-empty">No previous questions yet.</p>
-              </div>
-            </aside>
-
-            <section class="studio-card help-chat-panel">
-              <div class="help-messages" id="help-messages" aria-live="polite">
-                <div class="empty-panel" id="help-empty-state">
-                  Ask how image generation, analysis, company rules, or uploaded workflows work. Citations will list the exact document and page.
-                </div>
-              </div>
-
-              <div class="starter-prompts help-starters" id="help-starters">
-                <button type="button" class="starter-chip" data-help-q="How does our workflow and image studio system work?">
-                  How does this system work?
-                </button>
-                <button type="button" class="starter-chip" data-help-q="How do I analyze a reference image and enhance prompts?">
-                  How do I analyze a reference image?
-                </button>
-              </div>
-
-              <form id="help-form" class="help-form">
-                <label for="help-input" class="sr-only">Ask the Helping Agent</label>
-                <textarea id="help-input" class="analyze-prompt-box" rows="2" maxlength="1000" placeholder="Ask a question about company guides or how this app works..."></textarea>
-                <div class="analyze-action-row" style="justify-content:space-between;">
-                  <span class="muted" id="help-status-hint">Answers strictly from verified admin PDFs &amp; docs</span>
-                  <button type="submit" class="btn btn-primary btn-sm" id="help-send-btn">Ask Helping Agent</button>
-                </div>
-              </form>
-            </section>
+          <div class="help-messages" id="help-messages" aria-live="polite">
+            <div class="help-bubble assistant">Ask me about workflows, prompt formatting, or team documentation. I only answer from verified admin docs.</div>
           </div>
+
+          <form class="help-form" id="help-form">
+            <label for="help-input" class="sr-only">Ask a question</label>
+            <input type="text" id="help-input" placeholder="Ask a question about the system or documentation..." autocomplete="off">
+            <button type="submit" class="btn btn-primary" id="help-send-btn">Ask</button>
+          </form>
         </div>
       </main>
 
-      <!-- PAGE 5: ADMIN-ONLY RAG KNOWLEDGE BASE -->
-      <main id="page-rag-admin" class="page page-scroll" hidden>
-        <div class="workspace-container">
-          <div class="page-intro">
-            <div>
-              <h2>Admin RAG Knowledge Base</h2>
-              <p>Upload official company PDFs, DOCX, TXT, or Markdown guides so team members can ask the Helping Agent.</p>
+      <!-- PAGE 4: ADMIN RAG DASHBOARD (ADMIN ROLE ONLY) -->
+      <main id="page-admin" class="page page-admin" hidden>
+        <div class="admin-container">
+          <div class="admin-stats-row">
+            <div class="stat-card">
+              <span class="stat-label">Knowledge Documents</span>
+              <strong class="stat-value" id="admin-doc-count">0</strong>
             </div>
-            <div class="analyze-action-row">
-              <button type="button" class="btn btn-outline btn-sm" id="rag-refresh-btn">Refresh</button>
-              <button type="button" class="btn btn-outline btn-sm" id="rag-rebuild-btn">Rebuild Index</button>
+            <div class="stat-card">
+              <span class="stat-label">Indexed RAG Chunks</span>
+              <strong class="stat-value" id="admin-chunk-count">0</strong>
             </div>
           </div>
 
-          <p class="notice-banner" id="rag-admin-error" role="alert" hidden></p>
+          <section class="admin-panel">
+            <h2>Upload Documentation to RAG Knowledge Base</h2>
+            <p class="muted">
+              Only administrators can add or remove documentation. The user Help Agent answers strictly from these documents.
+            </p>
 
-          <div class="dash-grid" id="rag-admin-stats">
-            <article class="studio-card">
-              <div class="studio-card-head">
-                <span class="studio-card-label">Indexed Documents</span>
-                <span class="status-tag is-ready" id="rag-sync-badge">Checking</span>
+            <form id="admin-rag-form" class="admin-rag-form">
+              <div class="field">
+                <label for="rag-doc-title">Document Title</label>
+                <input type="text" id="rag-doc-title" placeholder="e.g. Employee Prompting Guidelines" required>
               </div>
-              <div class="studio-card-value" id="rag-doc-count">0 docs</div>
-              <div class="studio-card-meta" id="rag-chunk-meta">0 active chunks in FAISS</div>
-            </article>
-            <article class="studio-card">
-              <div class="studio-card-head">
-                <span class="studio-card-label">Embedding Model</span>
-              </div>
-              <div class="studio-card-value" id="rag-embed-name">all-MiniLM-L6-v2</div>
-              <div class="studio-card-meta" id="rag-embed-meta">Local CPU inference · offline cache</div>
-            </article>
-          </div>
 
-          <div class="analyze-layout">
-            <section class="studio-card">
-              <div class="studio-card-head">
-                <span class="studio-card-label">1. Upload Document (Admin Only)</span>
+              <div class="field">
+                <label for="rag-doc-file">Upload File (.txt, .md, .pdf, .docx, .csv, .json)</label>
+                <input type="file" id="rag-doc-file" accept=".txt,.md,.markdown,.pdf,.docx,.csv,.json">
               </div>
-              <input type="file" id="rag-file-input" accept=".pdf,.docx,.txt,.md" hidden>
-              <div class="dropzone-box" id="rag-dropzone" tabindex="0" role="button" aria-label="Upload PDF, DOCX, TXT, or MD document">
-                <p id="rag-drop-hint">Click or drag &amp; drop PDF, DOCX, TXT, or MD here (max 20 MB)</p>
-              </div>
-              <div class="analyze-action-row">
-                <button type="button" class="btn btn-primary btn-sm" id="rag-choose-file-btn">Choose PDF / Doc</button>
-                <span class="muted" id="rag-upload-status"></span>
-              </div>
-            </section>
 
-            <section class="studio-card">
-              <div class="studio-card-head">
-                <span class="studio-card-label">2. Test Vector Search</span>
+              <div class="field">
+                <label for="rag-doc-content">Or Paste Documentation Text</label>
+                <textarea id="rag-doc-content" rows="5" placeholder="Paste rules, FAQs, troubleshooting steps, or onboarding docs..."></textarea>
               </div>
-              <form id="rag-search-form" class="analyze-action-row">
-                <label for="rag-search-input" class="sr-only">Test RAG retrieval query</label>
-                <input type="search" id="rag-search-input" class="rag-search-input" placeholder="Search indexed chunks with similarity scores...">
-                <button type="submit" class="btn btn-outline btn-sm" id="rag-search-btn">Search</button>
-              </form>
-              <div class="rag-search-results" id="rag-search-results">
-                <p class="muted">Run a test query to verify chunk retrieval and similarity scores.</p>
-              </div>
-            </section>
-          </div>
 
-          <section class="studio-card">
-            <div class="studio-card-head">
-              <span class="studio-card-label">Uploaded Company Documents</span>
+              <p class="notice-banner" id="admin-rag-status" role="status" hidden></p>
+
+              <button type="submit" class="btn btn-primary" id="admin-rag-submit">Upload &amp; Index to RAG</button>
+            </form>
+          </section>
+
+          <section class="admin-panel">
+            <div class="admin-list-head">
+              <h2>Indexed RAG Documents</h2>
             </div>
-            <div class="empty-panel" id="rag-docs-empty" hidden>No documents uploaded yet. Upload a PDF or guide above.</div>
-            <div class="rag-docs-table-wrap" id="rag-docs-table-wrap">
-              <table class="rag-docs-table">
-                <thead>
-                  <tr>
-                    <th>Document</th>
-                    <th>Pages</th>
-                    <th>Chunks</th>
-                    <th>Status</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody id="rag-docs-tbody"></tbody>
-              </table>
-            </div>
+            <div id="admin-docs-empty" class="muted" hidden>No documentation uploaded yet.</div>
+            <div id="admin-docs-list" class="admin-docs-list"></div>
           </section>
         </div>
       </main>
     </div>
   </div>
 
-  <!-- IMAGE LIGHTBOX MODAL (GALLERY PREVIEW / DOWNLOAD / DELETE) -->
+  <!-- MEDIA LIGHTBOX MODAL (PHOTO & VIDEO PREVIEW / DOWNLOAD / DELETE) -->
   <div class="modal-backdrop" id="image-modal" role="dialog" aria-modal="true" aria-labelledby="modal-prompt" hidden>
     <div class="modal-dialog">
       <div class="modal-top">
@@ -712,7 +467,8 @@
         </button>
       </div>
       <div class="modal-image-wrap">
-        <img id="modal-image" src="" alt="">
+        <img id="modal-image" src="" alt="" hidden>
+        <video id="modal-video" controls loop autoplay muted playsinline hidden></video>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-outline" id="modal-ref-btn">Use as reference</button>
@@ -723,9 +479,6 @@
     </div>
   </div>
 
-  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
-
-  <script src="{{ url_for('static', filename='shared.js') }}"></script>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

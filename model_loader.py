@@ -1,12 +1,11 @@
-"""Everything about the model in one place: download, load, device, LoRA, status, unload.
-torch is imported only when needed, so the web app can start before the model is ready."""
+"""Everything about the model in one place: hardware/RAM check, download, load, LoRA, status."""
+import ctypes
 import gc
 import os
 import threading
 import time
 
 import config
-from utils.device import get_device_and_dtype
 
 # Hugging Face downloads fail on some hosts (Kaggle) with the new Xet backend. Turn it off.
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
@@ -20,6 +19,11 @@ _state = {
     "device": "",            # GPU or CPU
     "gpu_name": "",
     "vram_gb": 0.0,
+    "total_ram_gb": 0.0,
+    "avail_ram_gb": 0.0,
+    "can_run_flux": True,
+    "preflight_error": "",
+    "mock_mode": config.MOCK_MODEL,
     "dtype": "",
     "offload": "",
     "model": config.MODEL_PATH,
@@ -27,11 +31,102 @@ _state = {
     "lora_path": "",
     "load_seconds": 0.0,
 }
-_PUBLIC_KEYS = ("status", "message", "error", "device", "gpu_name", "vram_gb", "dtype",
-                "offload", "model", "lora", "lora_path", "load_seconds")
+_PUBLIC_KEYS = (
+    "status", "message", "error", "device", "gpu_name", "vram_gb",
+    "total_ram_gb", "avail_ram_gb", "can_run_flux", "preflight_error", "mock_mode",
+    "dtype", "offload", "model", "lora", "lora_path", "load_seconds",
+)
+
+
+def get_system_memory_gb() -> tuple[float, float]:
+    """Return (total_ram_gb, available_ram_gb) cross-platform."""
+    if os.name == "nt":
+        class _MEM(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+        try:
+            m = _MEM()
+            m.dwLength = ctypes.sizeof(m)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return round(m.ullTotalPhys / 1024**3, 2), round(m.ullAvailPhys / 1024**3, 2)
+        except Exception:
+            return 0.0, 0.0
+    try:
+        info = {}
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 2:
+                    info[parts[0].rstrip(":")] = int(parts[1])
+        total = round(info.get("MemTotal", 0) / 1024**2, 2)
+        avail = round(info.get("MemAvailable", info.get("MemFree", 0)) / 1024**2, 2)
+        return total, avail
+    except Exception:
+        return 0.0, 0.0
+
+
+def check_preflight() -> tuple[bool, str]:
+    """Check whether this PC has enough RAM/VRAM to load and run FLUX.2."""
+    total_gb, avail_gb = get_system_memory_gb()
+    has_gpu = False
+    vram_gb = 0.0
+    if not config.MOCK_MODEL:
+        try:
+            import torch
+            has_gpu = torch.cuda.is_available()
+            if has_gpu:
+                vram_gb = round(torch.cuda.get_device_properties(0).total_memory / 1024**3, 1)
+        except Exception:
+            has_gpu = False
+
+    _set(
+        total_ram_gb=total_gb,
+        avail_ram_gb=avail_gb,
+        vram_gb=vram_gb,
+        mock_mode=config.MOCK_MODEL,
+    )
+
+    if config.MOCK_MODEL:
+        _set(can_run_flux=True, preflight_error="")
+        return True, ""
+
+    if not has_gpu:
+        if total_gb > 0 and total_gb < config.MIN_CPU_RAM_GB:
+            msg = (
+                f"Your PC is out of RAM memory for FLUX.2 ({total_gb} GB total / {avail_gb} GB free, CPU-only). "
+                f"FLUX.2 requires at least 15 GB GPU VRAM or {int(config.MIN_CPU_RAM_GB)}+ GB RAM. "
+                "Set MOCK_MODEL=1 for UI testing or deploy on a GPU server."
+            )
+            _set(can_run_flux=False, preflight_error=msg)
+            return False, msg
+        if avail_gb > 0 and avail_gb < config.MIN_FREE_RAM_GB:
+            msg = (
+                f"Your PC is out of free RAM memory ({avail_gb} GB available, need >= {config.MIN_FREE_RAM_GB} GB free on CPU). "
+                "Close other apps or run with MOCK_MODEL=1 / a GPU server."
+            )
+            _set(can_run_flux=False, preflight_error=msg)
+            return False, msg
+
+    _set(can_run_flux=True, preflight_error="")
+    return True, ""
 
 
 def get_state():
+    # Refresh lightweight memory readout on status checks when not in mock error loop
+    total_gb, avail_gb = get_system_memory_gb()
+    if total_gb > 0:
+        _state["total_ram_gb"] = total_gb
+        _state["avail_ram_gb"] = avail_gb
+    _state["mock_mode"] = config.MOCK_MODEL
     return {k: _state[k] for k in _PUBLIC_KEYS}
 
 
@@ -47,13 +142,12 @@ def _set(**kw):
 
 def _resolve_dtype(torch, has_gpu):
     name = str(getattr(config, "DTYPE", "bfloat16")).lower()
-    if name == "float16" and has_gpu:
+    if name == "float16":
         return torch.float16, "float16"
-    if name == "float32":
-        return torch.float32, "float32"
-    if name == "auto" or not has_gpu:
-        _, dtype, dtype_name = get_device_and_dtype(prefer_bfloat16=True)
-        return dtype, dtype_name
+    if name == "auto":
+        if has_gpu and torch.cuda.is_bf16_supported():
+            return torch.bfloat16, "bfloat16"
+        return torch.float16, "float16"
     return torch.bfloat16, "bfloat16"
 
 
@@ -63,7 +157,7 @@ def _download_hf_repo(repo_id: str) -> str:
 
     kwargs = {
         "repo_id": repo_id,
-        "ignore_patterns": ["*.jpg", "*.png", "flux-2-klein*.safetensors"],  # skip files we don't need
+        "ignore_patterns": ["*.jpg", "*.png", "flux-2-klein*.safetensors"],
         "max_workers": 2,
     }
     try:
@@ -103,11 +197,11 @@ def _place_on_device(pipe, torch):
         mode = "none" if vram >= 40 else "model" if vram >= 12 else "sequential"
 
     if mode == "none":
-        pipe.to("cuda")                      # big GPU: fastest
+        pipe.to("cuda")
     elif mode == "sequential":
-        pipe.enable_sequential_cpu_offload() # small GPU: slowest, least memory
+        pipe.enable_sequential_cpu_offload()
     else:
-        pipe.enable_model_cpu_offload()      # 12-24 GB GPU (T4): good balance
+        pipe.enable_model_cpu_offload()
     return "GPU", mode
 
 
@@ -152,20 +246,9 @@ def remove_lora():
 def _create_mock_pipeline():
     """Return a lightweight monochrome Pillow pipeline when MOCK_MODEL=1."""
     from types import SimpleNamespace
-    from PIL import Image, ImageDraw, ImageEnhance
+    from PIL import Image, ImageDraw
 
-    def mock_pipe(prompt="", width=1024, height=1024, image=None, **_kwargs):
-        if image is not None:
-            base = image.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
-            overlay = Image.new("RGB", (width, height), (18, 18, 18))
-            img = ImageEnhance.Contrast(Image.blend(base, overlay, 0.25)).enhance(1.15)
-            draw = ImageDraw.Draw(img)
-            margin = max(24, min(width, height) // 12)
-            draw.rectangle([margin, margin, width - margin, height - margin], outline=(235, 235, 235), width=2)
-            draw.text((margin + 16, margin + 16), (prompt or "Reference Preview")[:64], fill=(245, 245, 245))
-            draw.text((margin + 16, height - margin - 28), f"{width} x {height} (flux2-ref preview)", fill=(200, 200, 200))
-            return SimpleNamespace(images=[img])
-
+    def mock_pipe(prompt="", width=1024, height=1024, **_kwargs):
         img = Image.new("RGB", (width, height), (14, 14, 14))
         draw = ImageDraw.Draw(img)
         step = max(32, min(width, height) // 16)
@@ -186,14 +269,15 @@ def _create_mock_pipeline():
 
 
 def load_model():
-    """Download (if needed), load, place on the device and apply the LoRA. Runs once."""
+    """Pre-flight check, download/resolve, load, place on device and apply LoRA."""
     with _lock:
         if _state["status"] in ("loading", "ready"):
             return
-        _set(status="loading", error="", message="Starting...")
+        _set(status="loading", error="", message="Checking system resources...")
     started = time.time()
     try:
         if config.MOCK_MODEL:
+            check_preflight()
             _state["pipe"] = _create_mock_pipeline()
             _set(
                 status="ready",
@@ -202,6 +286,16 @@ def load_model():
                 dtype="mock",
                 offload="none",
                 load_seconds=round(time.time() - started, 2),
+            )
+            return
+
+        ok, preflight_msg = check_preflight()
+        if not ok:
+            _set(
+                status="error",
+                message="Insufficient RAM",
+                error=preflight_msg,
+                device="CPU (Insufficient RAM)",
             )
             return
 
@@ -234,7 +328,7 @@ def load_model():
         device, offload = _place_on_device(pipe, torch)
         _set(device=device, offload=offload)
 
-        for fn in (pipe.vae.enable_tiling, pipe.vae.enable_slicing):   # saves memory on big images
+        for fn in (pipe.vae.enable_tiling, pipe.vae.enable_slicing):
             try:
                 fn()
             except Exception:
@@ -246,15 +340,22 @@ def load_model():
             apply_lora()
 
         _set(status="ready", message="Ready", load_seconds=round(time.time() - started, 1))
-    except Exception as e:                      # the page shows this text
+    except MemoryError as e:
+        _set(
+            status="error",
+            message="Out of RAM",
+            error="Your PC ran out of RAM memory while loading FLUX.2. Close apps or use MOCK_MODEL=1 / a GPU server.",
+            preflight_error=str(e),
+        )
+    except Exception as e:
         _set(status="error", message="Failed", error=f"{type(e).__name__}: {e}")
 
 
 def unload_model():
-    """Free the GPU memory (for example before training or switching models)."""
+    """Free GPU/CPU model memory."""
     with _lock:
         _state["pipe"] = None
-        _set(status="idle", message="Unloaded", lora=False, lora_path="", device="", offload="")
+        _set(status="idle", message="Unloaded", error="", preflight_error="", lora=False, lora_path="", device="", offload="")
     gc.collect()
     try:
         import torch

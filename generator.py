@@ -1,29 +1,202 @@
-"""Turns a prompt or reference image into an image; stores gallery records & 20-prompt history in DB."""
+"""Generates photos & recorded WebM videos, handles RAM preflight, run queue, stop/cancel, and DB storage."""
+from collections import deque
 import gc
-import logging
 from pathlib import Path
 import random
 import threading
 import time
+import uuid
 
-from PIL import Image
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw
 
 import config
 import db
 import model_loader
-from services.inference_lock import INFERENCE_LOCK, JobBusyError, acquire_job_lock
 from sizing import choose_size, fit_size
 from vision_prompt import extract_embedded_image, organize_prompt
 
-logger = logging.getLogger(__name__)
-_gen_lock = INFERENCE_LOCK        # serialized with SmolVLM analysis and OCR on shared lock
+_gen_lock = threading.Lock()        # one generation at a time on GPU/CPU
+_queue_lock = threading.Lock()
+_queue_cond = threading.Condition(_queue_lock)
+_jobs: dict[str, dict] = {}
+_job_order: deque[str] = deque()
+_worker_started = False
 
 
-def generate_image(prompt: str = "", username: str = "default", reference_image=None):
-    """Generate an image from text, a reference image, or both (default size 1024x1024)."""
+class GenerationCancelled(Exception):
+    """Raised when a user stops an active generation job."""
+
+
+def _ensure_not_cancelled(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise GenerationCancelled("Generation stopped by user.")
+
+
+def _run_pipeline_once(pipe, final_prompt: str, width: int, height: int, seed: int, cancel_event: threading.Event | None):
+    """Run photo/keyframe inference with step cancellation and clear FLUX error checks."""
+    _ensure_not_cancelled(cancel_event)
+
+    if config.MOCK_MODEL:
+        res = pipe(
+            prompt=final_prompt,
+            width=width,
+            height=height,
+            num_inference_steps=config.STEPS,
+            guidance_scale=config.GUIDANCE,
+        )
+        _ensure_not_cancelled(cancel_event)
+        if not res or not getattr(res, "images", None):
+            raise RuntimeError("Preview pipeline did not return an image.")
+        return res.images[0]
+
+    import torch
+
+    def _on_step(pipeline, _step_idx, _timestep, callback_kwargs):
+        if cancel_event is not None and cancel_event.is_set():
+            pipeline._interrupt = True
+            raise GenerationCancelled("Generation stopped by user.")
+        return callback_kwargs
+
+    last_error = None
+    for _ in range(4):
+        _ensure_not_cancelled(cancel_event)
+        try:
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+            call_kwargs = {
+                "prompt": final_prompt,
+                "width": width,
+                "height": height,
+                "num_inference_steps": config.STEPS,
+                "guidance_scale": config.GUIDANCE,
+                "generator": torch.Generator("cpu").manual_seed(seed),
+            }
+            if cancel_event is not None:
+                call_kwargs["callback_on_step_end"] = _on_step
+
+            try:
+                res = pipe(**call_kwargs)
+            except TypeError:
+                call_kwargs.pop("callback_on_step_end", None)
+                res = pipe(**call_kwargs)
+
+            _ensure_not_cancelled(cancel_event)
+            images = getattr(res, "images", None) if res is not None else None
+            if not images or images[0] is None:
+                raise RuntimeError("FLUX model finished without returning an image.")
+            return images[0]
+        except GenerationCancelled:
+            raise
+        except MemoryError as e:
+            raise RuntimeError(
+                "Your PC ran out of RAM memory during FLUX generation. Close other programs or use MOCK_MODEL=1 / a GPU server."
+            ) from e
+        except torch.cuda.OutOfMemoryError as e:
+            last_error = e
+            gc.collect()
+            torch.cuda.empty_cache()
+            width, height = fit_size(width, height, int(width * height * 0.7))
+        except Exception as e:
+            raise RuntimeError(f"FLUX failed to generate image: {type(e).__name__}: {e}") from e
+
+    raise RuntimeError(
+        "GPU out of memory even after shrinking resolution. Restart the app and try again."
+    ) from last_error
+
+
+def _render_video_webm(
+    base_image: Image.Image,
+    out_path: Path,
+    prompt: str,
+    width: int,
+    height: int,
+    cancel_event: threading.Event | None,
+) -> tuple[int, int, float]:
+    """Encode a smooth recorded WebM video clip from the generated base visual."""
+    # Scale video frame cleanly for smooth browser playback & fast encoding
+    max_side = 768
+    scale = min(1.0, max_side / max(width, height))
+    vw = max(128, int(width * scale) // 2 * 2)
+    vh = max(128, int(height * scale) // 2 * 2)
+
+    fps = max(6, config.VIDEO_FPS)
+    total_frames = max(12, config.VIDEO_FRAMES)
+
+    rgb_base = base_image.convert("RGB").resize((vw, vh), Image.Resampling.LANCZOS)
+    src = np.asarray(rgb_base)
+
+    writer = cv2.VideoWriter(str(out_path), cv2.VideoWriter_fourcc(*"VP80"), fps, (vw, vh))
+    if not writer.isOpened():
+        raise RuntimeError("Video encoder failed to initialize WebM VideoWriter.")
+
+    try:
+        for idx in range(total_frames):
+            _ensure_not_cancelled(cancel_event)
+            t = idx / max(1, total_frames - 1)
+            # Smooth Ken-Burns zoom + subtle pan across frames
+            zoom = 1.0 + 0.14 * (0.5 - 0.5 * np.cos(np.pi * t))
+            crop_w = max(64, int(vw / zoom))
+            crop_h = max(64, int(vh / zoom))
+            max_x = max(0, vw - crop_w)
+            max_y = max(0, vh - crop_h)
+            x0 = int(max_x * (0.25 + 0.5 * t))
+            y0 = int(max_y * (0.5 + 0.3 * np.sin(np.pi * t)))
+
+            cropped = src[y0:y0 + crop_h, x0:x0 + crop_w]
+            frame_rgb = cv2.resize(cropped, (vw, vh), interpolation=cv2.INTER_LINEAR)
+
+            if config.MOCK_MODEL:
+                pil_frame = Image.fromarray(frame_rgb)
+                draw = ImageDraw.Draw(pil_frame)
+                bar_w = int((vw - 48) * t)
+                draw.rectangle([24, vh - 22, 24 + bar_w, vh - 16], fill=(245, 245, 245))
+                cx = int(vw * (0.2 + 0.6 * t))
+                cy = int(vh * (0.5 + 0.12 * np.sin(2 * np.pi * t)))
+                draw.ellipse([cx - 18, cy - 18, cx + 18, cy + 18], outline=(255, 255, 255), width=2)
+                draw.text((24, 20), f"VIDEO · {(prompt or '')[:42]}", fill=(235, 235, 235))
+                frame_rgb = np.asarray(pil_frame)
+
+            frame_bgr = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGR)
+            writer.write(frame_bgr)
+    except Exception:
+        writer.release()
+        if out_path.is_file():
+            out_path.unlink(missing_ok=True)
+        raise
+
+    writer.release()
+    return vw, vh, round(total_frames / fps, 1)
+
+
+def generate_image(
+    prompt: str = "",
+    username: str = "default",
+    reference_image=None,
+    media_type: str = "photo",
+    cancel_event: threading.Event | None = None,
+):
+    """Generate a photo or recorded video from text, a reference image, or both."""
+    media = (media_type or "photo").strip().lower()
+    if media not in ("photo", "video"):
+        raise ValueError("Choose either Photo or Video before generating.")
+
+    _ensure_not_cancelled(cancel_event)
+
+    # Pre-flight hardware/RAM check BEFORE starting FLUX generation
+    if not config.MOCK_MODEL:
+        ok, preflight_msg = model_loader.check_preflight()
+        if not ok:
+            raise RuntimeError(preflight_msg)
+
+    state = model_loader.get_state()
     pipe = model_loader.get_pipeline()
-    if pipe is None:
-        raise RuntimeError("The model is not loaded yet.")
+    if pipe is None or state["status"] != "ready":
+        err_msg = state.get("error") or state.get("preflight_error") or "The model is not loaded yet."
+        raise RuntimeError(err_msg)
 
     user_prompt = prompt or ""
     if reference_image is None:
@@ -38,46 +211,24 @@ def generate_image(prompt: str = "", username: str = "default", reference_image=
     width, height = choose_size(size_hint)
     seed = random.randint(0, 2**31 - 1)
 
-    with acquire_job_lock():
-        if config.MOCK_MODEL:
-            image = pipe(
-                prompt=final_prompt,
-                width=width,
-                height=height,
-                num_inference_steps=config.STEPS,
-                guidance_scale=config.GUIDANCE,
-            ).images[0]
+    with _gen_lock:
+        _ensure_not_cancelled(cancel_event)
+        base_image = _run_pipeline_once(pipe, final_prompt, width, height, seed, cancel_event)
+        _ensure_not_cancelled(cancel_event)
+
+        ts = int(time.time())
+        config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+        duration_sec = 0.0
+        if media == "video":
+            name = f"vid_{ts}_{seed}.webm"
+            out_path = config.OUTPUT_DIR / name
+            width, height, duration_sec = _render_video_webm(
+                base_image, out_path, final_prompt, width, height, cancel_event
+            )
         else:
-            import torch
-
-            last_error = None
-            for _ in range(4):
-                try:
-                    gc.collect()
-                    if torch.cuda.is_available():
-                        torch.cuda.empty_cache()
-                    image = pipe(
-                        prompt=final_prompt,
-                        width=width, height=height,
-                        num_inference_steps=config.STEPS,
-                        guidance_scale=config.GUIDANCE,
-                        generator=torch.Generator("cpu").manual_seed(seed),
-                    ).images[0]
-                    break
-                except torch.cuda.OutOfMemoryError as e:     # retry smaller instead of crashing
-                    last_error = e
-                    gc.collect()
-                    torch.cuda.empty_cache()
-                    width, height = fit_size(width, height, int(width * height * 0.7))
-            else:
-                raise RuntimeError(
-                    "GPU out of memory even at a small size. Free VRAM or retry at a smaller size."
-                ) from last_error
-
-    ts = int(time.time())
-    name = f"img_{ts}_{seed}.png"
-    config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    image.save(config.OUTPUT_DIR / name)
+            name = f"img_{ts}_{seed}.png"
+            base_image.save(config.OUTPUT_DIR / name)
 
     user_key = (username or "default").strip().lower()
     record = {
@@ -86,6 +237,8 @@ def generate_image(prompt: str = "", username: str = "default", reference_image=
         "user_prompt": organized["user_prompt"],
         "image_prompt": organized["image_prompt"],
         "mode": organized["mode"],
+        "media_type": media,
+        "duration_sec": duration_sec,
         "width": width,
         "height": height,
         "seed": seed,
@@ -98,151 +251,160 @@ def generate_image(prompt: str = "", username: str = "default", reference_image=
     return record
 
 
-def generate_image_with_reference(
-    image_path: Path,
-    image_id: str,
-    final_prompt: str,
-    original_prompt: str = "",
-    strength: float | None = None,
-    width: int | None = None,
-    height: int | None = None,
-    steps: int | None = None,
-    username: str = "default",
-) -> dict:
-    """Run reference-conditioned generation through the already-loaded Flux.2 Klein (or SDXL img2img) pipeline."""
-    pipe = model_loader.get_pipeline()
-    if pipe is None:
-        raise RuntimeError("The model is not loaded yet.")
+# ---------------- RUN QUEUE & STOP / CANCEL ----------------
 
-    clean_final = (final_prompt or "").strip() or (original_prompt or "").strip()
-    if not clean_final:
-        raise ValueError("A prompt is required for reference generation.")
+def _queue_worker_loop() -> None:
+    while True:
+        with _queue_cond:
+            while not _job_order:
+                _queue_cond.wait()
+            job_id = _job_order.popleft()
+            job = _jobs.get(job_id)
+            if job is None or job["status"] != "queued":
+                continue
+            if job["cancel_event"].is_set():
+                job["status"] = "stopped"
+                job["finished_at"] = int(time.time())
+                continue
+            job["status"] = "running"
+            job["started_at"] = time.time()
 
-    ref_strength = config.DEFAULT_REF_STRENGTH if strength is None else float(strength)
-    if not (0.05 <= ref_strength <= 1.0):
-        raise ValueError("strength must be between 0.05 and 1.0.")
+        try:
+            record = generate_image(
+                prompt=job["prompt"],
+                username=job["username"],
+                reference_image=job["reference_image"],
+                media_type=job["media_type"],
+                cancel_event=job["cancel_event"],
+            )
+            with _queue_lock:
+                job["status"] = "completed"
+                job["result"] = record
+                job["finished_at"] = int(time.time())
+        except GenerationCancelled:
+            with _queue_lock:
+                job["status"] = "stopped"
+                job["error"] = "Generation stopped by user."
+                job["finished_at"] = int(time.time())
+        except Exception as exc:
+            with _queue_lock:
+                job["status"] = "error"
+                job["error"] = str(exc)
+                job["finished_at"] = int(time.time())
 
-    default_w, default_h = config.DEFAULT_SIZE
-    req_w = int(width) if width is not None else default_w
-    req_h = int(height) if height is not None else default_h
-    if req_w < 256 or req_h < 256 or req_w > 2048 or req_h > 2048:
-        raise ValueError("width and height must be between 256 and 2048.")
-    target_w, target_h = fit_size(req_w, req_h, config.MAX_PIXELS)
 
-    num_steps = int(steps) if steps is not None else int(config.STEPS)
-    if not (1 <= num_steps <= 100):
-        raise ValueError("steps must be between 1 and 100.")
+def _ensure_worker_started() -> None:
+    global _worker_started
+    with _queue_lock:
+        if not _worker_started:
+            threading.Thread(target=_queue_worker_loop, daemon=True).start()
+            _worker_started = True
 
-    with Image.open(image_path) as ref_img:
-        ref_rgb = ref_img.convert("RGB")
-        ref_resized = ref_rgb.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
-    seed = random.randint(0, 2**31 - 1)
-    with acquire_job_lock():
-        if config.MOCK_MODEL:
-            image = pipe(
-                prompt=clean_final,
-                image=ref_resized,
-                strength=ref_strength,
-                width=target_w,
-                height=target_h,
-                num_inference_steps=num_steps,
-                guidance_scale=config.GUIDANCE,
-            ).images[0]
-        else:
-            import math
-            import torch
-
-            is_sdxl = hasattr(pipe, "unet") and hasattr(pipe, "text_encoder_2")
-            run_pipe = pipe
-            if is_sdxl:
-                from diffusers import StableDiffusionXLImg2ImgPipeline
-
-                run_pipe = StableDiffusionXLImg2ImgPipeline.from_pipe(pipe)
-
-            last_error = None
-            cur_w, cur_h = target_w, target_h
-            cur_ref = ref_resized
-            for _ in range(4):
-                try:
-                    gc.collect()
-                    if torch.cuda.is_available():
-                        torch.cuda.empty_cache()
-                    if is_sdxl:
-                        effective_steps = max(num_steps, math.ceil(1.0 / ref_strength))
-                        image = run_pipe(
-                            prompt=clean_final,
-                            image=cur_ref,
-                            strength=ref_strength,
-                            num_inference_steps=effective_steps,
-                            guidance_scale=config.GUIDANCE,
-                            original_size=(cur_w, cur_h),
-                            target_size=(cur_w, cur_h),
-                            generator=torch.Generator("cpu").manual_seed(seed),
-                        ).images[0]
-                    else:
-                        image = run_pipe(
-                            prompt=clean_final,
-                            image=cur_ref,
-                            width=cur_w,
-                            height=cur_h,
-                            num_inference_steps=num_steps,
-                            guidance_scale=config.GUIDANCE,
-                            generator=torch.Generator("cpu").manual_seed(seed),
-                        ).images[0]
-                    target_w, target_h = cur_w, cur_h
-                    break
-                except torch.cuda.OutOfMemoryError as e:
-                    last_error = e
-                    gc.collect()
-                    torch.cuda.empty_cache()
-                    cur_w, cur_h = fit_size(cur_w, cur_h, int(cur_w * cur_h * 0.7))
-                    cur_ref = ref_rgb.resize((cur_w, cur_h), Image.Resampling.LANCZOS)
-            else:
-                raise RuntimeError(
-                    "GPU out of memory even at a small size. Free VRAM or retry at a smaller size."
-                ) from last_error
-
-    ts = int(time.time())
-    name = f"img_{ts}_{seed}.png"
-    config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    image.save(config.OUTPUT_DIR / name)
-
-    clean_original = (original_prompt or "").strip()
-    user_key = (username or "default").strip().lower()
-    record = {
-        "file": name,
-        "prompt": clean_final,
-        "original_prompt": clean_original,
-        "enhanced_prompt": clean_final,
-        "user_prompt": clean_original,
-        "image_prompt": f"ref:{image_id} (strength={ref_strength:.2f})",
-        "mode": "reference",
-        "reference_image_id": image_id,
-        "strength": round(ref_strength, 3),
-        "width": target_w,
-        "height": target_h,
-        "seed": seed,
-        "time": ts,
-        "user": username,
-        "user_key": user_key,
+def _serialize_job(job: dict, queue_pos: int = 0) -> dict:
+    elapsed = 0
+    if job["status"] == "running" and job.get("started_at"):
+        elapsed = int(time.time() - job["started_at"])
+    return {
+        "id": job["id"],
+        "status": job["status"],
+        "media_type": job["media_type"],
+        "prompt": job["display_prompt"],
+        "created_at": job["created_at"],
+        "elapsed_sec": elapsed,
+        "queue_position": queue_pos,
+        "error": job.get("error", ""),
+        "result": job.get("result"),
     }
-    db.save_image_and_prompt(record, config.PROMPT_LIMIT)
-    record.pop("user_key", None)
-    logger.info(
-        "Generated reference file=%s (%dx%d, steps=%d, strength=%.2f) for user=%s",
-        name,
-        target_w,
-        target_h,
-        num_steps,
-        ref_strength,
-        user_key,
-    )
-    return record
+
+
+def enqueue_job(prompt: str, username: str, media_type: str = "photo", reference_image=None) -> dict:
+    """Validate and place a generation job onto the FIFO run queue."""
+    media = (media_type or "").strip().lower()
+    if media not in ("photo", "video"):
+        raise ValueError("Choose either Photo or Video before generating.")
+    if not (prompt or "").strip() and reference_image is None:
+        raise ValueError("Write a prompt or attach a reference image first.")
+
+    if not config.MOCK_MODEL:
+        ok, preflight_msg = model_loader.check_preflight()
+        if not ok:
+            raise RuntimeError(preflight_msg)
+
+    state = model_loader.get_state()
+    if state["status"] != "ready" or model_loader.get_pipeline() is None:
+        raise RuntimeError(state.get("error") or state.get("preflight_error") or "The model is not loaded yet.")
+
+    _ensure_worker_started()
+    job_id = f"job_{int(time.time())}_{uuid.uuid4().hex[:8]}"
+    display_prompt = (prompt or "").strip() or "Reference image"
+    if len(display_prompt) > 120:
+        display_prompt = display_prompt[:117] + "..."
+
+    job = {
+        "id": job_id,
+        "username": username,
+        "user_key": username.strip().lower(),
+        "prompt": prompt or "",
+        "display_prompt": display_prompt,
+        "media_type": media,
+        "reference_image": reference_image,
+        "status": "queued",
+        "created_at": int(time.time()),
+        "started_at": None,
+        "finished_at": None,
+        "error": "",
+        "result": None,
+        "cancel_event": threading.Event(),
+    }
+
+    with _queue_cond:
+        _jobs[job_id] = job
+        _job_order.append(job_id)
+        pos = len(_job_order)
+        _queue_cond.notify_all()
+        return _serialize_job(job, queue_pos=pos)
+
+
+def list_user_jobs(username: str) -> list[dict]:
+    """Return active and recent jobs for the given user (skipping results deleted from disk)."""
+    user_key = username.strip().lower()
+    with _queue_lock:
+        queued_positions = {jid: idx + 1 for idx, jid in enumerate(_job_order)}
+        user_jobs = [j for j in _jobs.values() if j["user_key"] == user_key]
+        user_jobs.sort(key=lambda j: j["created_at"], reverse=True)
+        out = []
+        for job in user_jobs[:20]:
+            serialized = _serialize_job(job, queued_positions.get(job["id"], 0))
+            res = serialized.get("result")
+            if res and res.get("file"):
+                if not (config.OUTPUT_DIR / Path(res["file"]).name).is_file():
+                    continue
+            out.append(serialized)
+        return out
+
+
+def stop_job(job_id: str, username: str) -> dict | None:
+    """Stop a queued or running job owned by username."""
+    user_key = username.strip().lower()
+    with _queue_cond:
+        job = _jobs.get(job_id)
+        if not job or job["user_key"] != user_key:
+            return None
+        job["cancel_event"].set()
+        if job["status"] == "queued":
+            job["status"] = "stopped"
+            job["error"] = "Generation stopped by user."
+            job["finished_at"] = int(time.time())
+            try:
+                _job_order.remove(job_id)
+            except ValueError:
+                pass
+        return _serialize_job(job, 0)
 
 
 def read_history(username: str | None = None, limit: int = 100) -> list[dict]:
-    """Return stored gallery images newest-first, filtered by user when given."""
+    """Return stored gallery photos & recorded videos newest-first."""
     user_key = username.strip().lower() if username is not None else None
     rows = db.list_images(user_key=user_key, limit=limit * 2)
 
@@ -256,8 +418,8 @@ def read_history(username: str | None = None, limit: int = 100) -> list[dict]:
                 "user_prompt": row["user_prompt"],
                 "image_prompt": row["image_prompt"],
                 "mode": row["mode"],
-                "reference_image_id": row.get("reference_image_id", ""),
-                "strength": row.get("strength"),
+                "media_type": row.get("media_type", "video" if file_name.endswith(".webm") else "photo"),
+                "duration_sec": row.get("duration_sec", 0.0),
                 "width": row["width"],
                 "height": row["height"],
                 "seed": row["seed"],
@@ -281,6 +443,7 @@ def read_prompts(username: str, limit: int | None = None) -> list[dict]:
         enriched.append({
             "prompt": row["prompt"],
             "file": safe_name if exists else "",
+            "media_type": row.get("media_type", "video" if safe_name.endswith(".webm") else "photo"),
             "time": row["created_at"],
             "image_exists": exists,
         })
@@ -296,7 +459,7 @@ def user_owns_file(filename: str, username: str) -> bool:
 
 
 def delete_image(filename: str, username: str) -> bool:
-    """Delete an image file and its DB record if owned by username."""
+    """Delete an image/video file and its DB record if owned by username."""
     safe_name = Path(filename).name
     if not safe_name or safe_name != filename:
         return False

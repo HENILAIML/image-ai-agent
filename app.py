@@ -1,51 +1,44 @@
-"""Web app: local & Google login, prompt/reference-image generation, SQL gallery & prompts. Run: python app.py"""
+"""Web app: user & admin auth, Google OAuth, Photo/Video queue, Admin RAG, and Help Agent."""
 from io import BytesIO
-import logging
 from pathlib import Path
 import secrets
 from urllib.parse import urlencode, urlparse
 
 from flask import Flask, g, jsonify, redirect, render_template, request, send_file, session
 from PIL import Image, UnidentifiedImageError
-from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import auth
 import config
 import db
 import model_loader
-from generator import delete_image, generate_image, read_history, read_prompts, user_owns_file
-from routes.image_analysis import image_analysis_bp
-from routes.image_generation import image_generation_bp
-from routes.rag import rag_bp
-from services import image_analyzer, rag_index
-from services.inference_lock import INFERENCE_LOCK, JobBusyError
-from services.upload_store import cleanup_stale_uploads
-from utils.device import get_device_and_dtype, get_vram_gb
-from vision_prompt import extract_embedded_image
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+import rag
+from generator import (
+    delete_image,
+    enqueue_job,
+    generate_image,
+    list_user_jobs,
+    read_history,
+    read_prompts,
+    stop_job,
+    user_owns_file,
 )
+from vision_prompt import analyze_images_to_prompts, describe_image, extract_embedded_image
 
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = config.SESSION_COOKIE_SECURE
-app.config["MAX_CONTENT_LENGTH"] = max(config.MAX_REF_UPLOAD_MB, config.MAX_RAG_UPLOAD_MB) * 1024 * 1024
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
+app.config["TEMPLATES_AUTO_RELOAD"] = True
 
 
-@app.errorhandler(RequestEntityTooLarge)
-def handle_file_too_large(_exc):
-    limit_mb = max(config.MAX_REF_UPLOAD_MB, config.MAX_RAG_UPLOAD_MB)
-    return jsonify({"error": f"Uploaded file exceeds maximum size of {limit_mb} MB."}), 413
-
-
-app.register_blueprint(image_analysis_bp)
-app.register_blueprint(image_generation_bp)
-app.register_blueprint(rag_bp)
+@app.after_request
+def _no_stale_ui_cache(response):
+    if response.mimetype in ("text/html", "application/javascript", "text/javascript", "text/css"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def _ensure_secret_key():
@@ -55,36 +48,33 @@ def _ensure_secret_key():
 
 _ensure_secret_key()
 db.init_db(config.DATABASE_URL)
-auth.ensure_admin_user()
-cleanup_stale_uploads()
+auth.ensure_seed_accounts()
+model_loader.check_preflight()
 
 
 @app.get("/")
 def index():
-    return render_template("index.html", initial_view="")
-
-
-@app.get(config.ADMIN_DASHBOARD_PATH)
-def admin_dashboard_page():
-    return render_template("index.html", initial_view="rag-admin")
-
-
-@app.get(config.MEMBER_DASHBOARD_PATH)
-def member_dashboard_page():
-    return render_template("index.html", initial_view="help")
+    return render_template("index.html")
 
 
 @app.get("/health")
 def health():
     db_ok = db.check_db_health()
-    model_status = model_loader.get_state().get("status", "idle")
+    state = model_loader.get_state()
     code = 200 if db_ok else 503
-    return jsonify({
+    payload = {
         "status": "ok" if db_ok else "degraded",
         "db": "ok" if db_ok else "error",
         "db_backend": db.backend_name(),
-        "model": model_status,
-    }), code
+        "model": state.get("status", "idle"),
+        "can_run_flux": state.get("can_run_flux", True),
+        "total_ram_gb": state.get("total_ram_gb", 0.0),
+        "avail_ram_gb": state.get("avail_ram_gb", 0.0),
+    }
+    note = db.get_fallback_reason()
+    if note:
+        payload["db_note"] = note
+    return jsonify(payload), code
 
 
 @app.get("/api/auth/providers")
@@ -105,7 +95,7 @@ def register():
         return jsonify({"error": error}), 400
     session["username"] = username
     token = auth.issue_token(username)
-    return jsonify({"username": username, "token": token, "is_admin": False}), 201
+    return jsonify({"username": username, "role": "user", "token": token}), 201
 
 
 @app.post("/api/login")
@@ -113,16 +103,12 @@ def login():
     data = request.get_json(silent=True) or {}
     username = (data.get("username") or "").strip()
     password = data.get("password") or ""
-    canonical = auth.authenticate_user(username, password)
-    if not canonical:
+    info = auth.authenticate_user_info(username, password)
+    if not info:
         return jsonify({"error": "Invalid username or password."}), 401
-    session["username"] = canonical
-    token = auth.issue_token(canonical)
-    return jsonify({
-        "username": canonical,
-        "token": token,
-        "is_admin": auth.is_admin_user(canonical),
-    })
+    session["username"] = info["username"]
+    token = auth.issue_token(info["username"])
+    return jsonify({"username": info["username"], "role": info["role"], "token": token})
 
 
 @app.get("/auth/google")
@@ -181,43 +167,15 @@ def logout():
 @app.get("/api/me")
 @auth.login_required
 def me():
-    if "csrf_token" not in session:
-        session["csrf_token"] = secrets.token_urlsafe(24)
-    return jsonify({
-        "username": g.current_user,
-        "is_admin": auth.is_admin_user(g.current_user),
-        "csrf_token": session["csrf_token"],
-        "dashboards": {
-            "admin": config.ADMIN_DASHBOARD_PATH,
-            "member": config.MEMBER_DASHBOARD_PATH,
-        },
-    })
+    return jsonify({"username": g.current_user, "role": g.current_role})
 
 
 @app.get("/api/status")
 @auth.login_required
 def status():
+    if not config.MOCK_MODEL:
+        model_loader.check_preflight()
     return jsonify(model_loader.get_state())
-
-
-@app.get("/api/system/overview")
-@auth.login_required
-def system_overview():
-    """Read-only system and module availability snapshot; never triggers model loading."""
-    device, _, dtype_name = get_device_and_dtype()
-    return jsonify({
-        "db_backend": db.backend_name(),
-        "generation": model_loader.get_state(),
-        "analysis": {
-            "model": config.SMOLVLM_MODEL_ID,
-            "loaded": image_analyzer.is_loaded(),
-            "device": device,
-            "dtype": dtype_name,
-        },
-        "rag": rag_index.get_index_status(),
-        "lock_busy": INFERENCE_LOCK.locked(),
-        "vram_gb": get_vram_gb(),
-    })
 
 
 def _decode_uploaded_image(file_storage):
@@ -236,12 +194,42 @@ def _decode_uploaded_image(file_storage):
         raise ValueError("Unsupported or corrupted image file.") from exc
 
 
-@app.post("/api/generate")
-@auth.login_required
-def generate():
+def _parse_generate_request(default_media: str = "photo"):
     ref_image = None
     if request.content_type and "multipart/form-data" in request.content_type:
         prompt = (request.form.get("prompt") or "").strip()
+        media_type = (request.form.get("media_type") or default_media).strip().lower()
+        uploaded = request.files.get("image")
+        if uploaded and uploaded.filename:
+            ref_image = _decode_uploaded_image(uploaded)
+    else:
+        data = request.get_json(silent=True) or {}
+        prompt = (data.get("prompt") or "").strip()
+        media_type = (data.get("media_type") or default_media).strip().lower()
+        image_data = (data.get("image_data") or "").strip()
+        if image_data:
+            _, ref_image = extract_embedded_image(image_data)
+            if ref_image is None:
+                raise ValueError("Invalid reference image data.")
+
+    if ref_image is None and prompt:
+        prompt, ref_image = extract_embedded_image(prompt)
+
+    if media_type not in ("photo", "video"):
+        raise ValueError("Choose either Photo or Video before generating.")
+    if not prompt and ref_image is None:
+        raise ValueError("Write a prompt or attach a reference image first.")
+    if len(prompt) > 4000:
+        raise ValueError("The prompt is too long. Keep it under 4000 characters.")
+
+    return prompt, ref_image, media_type
+
+
+@app.post("/api/analyze-image")
+@auth.login_required
+def analyze_image():
+    ref_image = None
+    if request.content_type and "multipart/form-data" in request.content_type:
         uploaded = request.files.get("image")
         if uploaded and uploaded.filename:
             try:
@@ -250,31 +238,119 @@ def generate():
                 return jsonify({"error": str(err)}), 400
     else:
         data = request.get_json(silent=True) or {}
-        prompt = (data.get("prompt") or "").strip()
         image_data = (data.get("image_data") or "").strip()
         if image_data:
             _, ref_image = extract_embedded_image(image_data)
-            if ref_image is None:
-                return jsonify({"error": "Invalid reference image data."}), 400
 
-    if ref_image is None and prompt:
-        prompt, ref_image = extract_embedded_image(prompt)
+    if ref_image is None:
+        return jsonify({"error": "Attach or drop a valid image to analyze."}), 400
 
-    if not prompt and ref_image is None:
-        return jsonify({"error": "Write a prompt or attach a reference image first."}), 400
-    if len(prompt) > 4000:
-        return jsonify({"error": "The prompt is too long. Keep it under 4000 characters."}), 400
-    if model_loader.get_state()["status"] != "ready":
-        return jsonify({"error": "The model is still loading. Wait a moment and try again."}), 503
+    prompt_desc = describe_image(ref_image)
+    return jsonify({"image_prompt": prompt_desc})
+
+
+@app.post("/api/analyze-images")
+@auth.login_required
+def analyze_images():
+    named_images = []
+    note = ""
+
+    if request.content_type and "multipart/form-data" in request.content_type:
+        note = (request.form.get("note") or "").strip()
+        files = request.files.getlist("images") or request.files.getlist("image")
+        if len(files) > 8:
+            return jsonify({"error": "Upload at most 8 photos at once."}), 400
+        for idx, uploaded in enumerate(files, start=1):
+            if not uploaded or not uploaded.filename:
+                continue
+            try:
+                img = _decode_uploaded_image(uploaded)
+            except ValueError as err:
+                return jsonify({"error": str(err)}), 400
+            named_images.append((uploaded.filename or f"photo_{idx}.png", img))
+    else:
+        data = request.get_json(silent=True) or {}
+        note = (data.get("note") or "").strip()
+        raw_items = data.get("images")
+        if raw_items is None and data.get("image_data"):
+            raw_items = [data.get("image_data")]
+        if isinstance(raw_items, list):
+            if len(raw_items) > 8:
+                return jsonify({"error": "Upload at most 8 photos at once."}), 400
+            for idx, item in enumerate(raw_items, start=1):
+                raw_uri = (item or "").strip() if isinstance(item, str) else ""
+                if not raw_uri:
+                    continue
+                _, img = extract_embedded_image(raw_uri)
+                if img is None:
+                    return jsonify({"error": f"Photo {idx} is invalid or corrupted."}), 400
+                named_images.append((f"photo_{idx}.png", img))
+
+    if not named_images:
+        return jsonify({"error": "Attach or drop at least one valid photo to analyze."}), 400
+
+    analysis = analyze_images_to_prompts(named_images, note=note)
+    analysis["count"] = len(analysis["results"])
+    return jsonify(analysis)
+
+
+@app.post("/api/generate")
+@auth.login_required
+def generate():
     try:
-        record = generate_image(prompt, username=g.current_user, reference_image=ref_image)
-    except JobBusyError as e:
-        return jsonify({"error": str(e)}), 429
+        prompt, ref_image, media_type = _parse_generate_request(default_media="photo")
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+
+    if not config.MOCK_MODEL:
+        ok, preflight_msg = model_loader.check_preflight()
+        if not ok:
+            return jsonify({"error": preflight_msg}), 503
+
+    state = model_loader.get_state()
+    if state["status"] != "ready":
+        msg = state.get("error") or state.get("preflight_error") or "The model is still loading. Wait a moment and try again."
+        return jsonify({"error": msg}), 503
+
+    try:
+        record = generate_image(prompt, username=g.current_user, reference_image=ref_image, media_type=media_type)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         return jsonify({"error": str(e)}), 500
     return jsonify(record)
+
+
+@app.post("/api/jobs")
+@auth.login_required
+def create_job():
+    try:
+        prompt, ref_image, media_type = _parse_generate_request(default_media="")
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+
+    try:
+        job = enqueue_job(prompt, username=g.current_user, media_type=media_type, reference_image=ref_image)
+        return jsonify(job), 202
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+    except RuntimeError as err:
+        return jsonify({"error": str(err)}), 503
+
+
+@app.get("/api/jobs")
+@auth.login_required
+def get_jobs():
+    return jsonify(list_user_jobs(g.current_user))
+
+
+@app.post("/api/jobs/<job_id>/stop")
+@auth.login_required
+def cancel_job(job_id):
+    job = stop_job(job_id, g.current_user)
+    if job is None:
+        return jsonify({"error": "Job not found."}), 404
+    return jsonify(job)
 
 
 @app.get("/api/history")
@@ -294,7 +370,7 @@ def prompts():
 def remove_image(filename):
     safe_name = Path(filename).name
     if safe_name != filename or not delete_image(safe_name, username=g.current_user):
-        return jsonify({"error": "Image not found."}), 404
+        return jsonify({"error": "Media file not found."}), 404
     return jsonify({"ok": True, "file": safe_name})
 
 
@@ -303,18 +379,83 @@ def remove_image(filename):
 def outputs(filename):
     safe_name = Path(filename).name
     if safe_name != filename or not user_owns_file(safe_name, g.current_user):
-        return jsonify({"error": "Image not found."}), 404
+        return jsonify({"error": "Media file not found."}), 404
     target = (config.OUTPUT_DIR / safe_name).resolve()
     if config.OUTPUT_DIR.resolve() not in target.parents or not target.is_file():
-        return jsonify({"error": "Image not found."}), 404
+        return jsonify({"error": "Media file not found."}), 404
     as_attachment = request.args.get("download") == "1"
+    mime = "video/webm" if safe_name.lower().endswith(".webm") else "image/png"
     data = target.read_bytes()
     return send_file(
         BytesIO(data),
-        mimetype="image/png",
+        mimetype=mime,
         as_attachment=as_attachment,
         download_name=safe_name,
     )
+
+
+# ---------------- HELP AGENT (USER + ADMIN) ----------------
+
+@app.post("/api/help")
+@auth.login_required
+def help_ask():
+    data = request.get_json(silent=True) or {}
+    question = (data.get("question") or "").strip()
+    try:
+        result = rag.answer_help_question(question)
+        return jsonify(result)
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+
+
+# ---------------- ADMIN RAG DASHBOARD (ADMIN ONLY) ----------------
+
+@app.get("/api/admin/rag/documents")
+@auth.admin_required
+def admin_list_docs():
+    docs = db.list_rag_documents()
+    total_chunks = sum(d.get("chunk_count", 0) for d in docs)
+    return jsonify({"documents": docs, "total_documents": len(docs), "total_chunks": total_chunks})
+
+
+@app.post("/api/admin/rag/documents")
+@auth.admin_required
+def admin_upload_doc():
+    title = ""
+    filename = ""
+    content_text = ""
+
+    if request.content_type and "multipart/form-data" in request.content_type:
+        title = (request.form.get("title") or "").strip()
+        pasted = (request.form.get("content") or "").strip()
+        uploaded = request.files.get("file")
+        if uploaded and uploaded.filename:
+            filename = uploaded.filename
+            try:
+                content_text = rag.extract_text_from_file(filename, uploaded.read())
+            except ValueError as err:
+                return jsonify({"error": str(err)}), 400
+        elif pasted:
+            content_text = pasted
+    else:
+        data = request.get_json(silent=True) or {}
+        title = (data.get("title") or "").strip()
+        content_text = (data.get("content") or "").strip()
+        filename = (data.get("filename") or "").strip()
+
+    try:
+        doc = rag.add_document(title=title, content_text=content_text, filename=filename, uploaded_by=g.current_user)
+        return jsonify(doc), 201
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+
+
+@app.delete("/api/admin/rag/documents/<doc_id>")
+@auth.admin_required
+def admin_delete_doc(doc_id):
+    if not db.delete_rag_document(doc_id):
+        return jsonify({"error": "Document not found."}), 404
+    return jsonify({"ok": True, "doc_id": doc_id})
 
 
 if __name__ == "__main__":

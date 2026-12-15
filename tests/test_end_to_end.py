@@ -7,20 +7,27 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 
+import cv2
 from PIL import Image
 import pytest
 
 # Keep test imports isolated from production .env MongoDB credentials
 os.environ["MONGODB_URI"] = ""
 os.environ["MONGODB_PASSWORD"] = ""
+os.environ["ADMIN_USERNAME"] = "admin"
+os.environ["ADMIN_PASSWORD"] = "admin1234"
+os.environ["USER_USERNAME"] = "user1"
+os.environ["USER_PASSWORD"] = "user1234"
 
 import auth
 import config
 import db
+import generator
 import model_loader
 import app as web_app
 
@@ -52,7 +59,10 @@ def client(tmp_path, monkeypatch):
 
     db.reset_db()
     db.init_db(db_url)
+    auth.ensure_seed_accounts()
     auth._tokens.clear()
+    generator._jobs.clear()
+    generator._job_order.clear()
     model_loader.unload_model()
     model_loader.load_model()
 
@@ -78,8 +88,26 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert "height-input" not in html
     assert 'type="number"' not in html
     assert "studio-logo" in html
+    assert "HK DigiVerse AI Studio" in html
+    assert "/static/logo.png" in html
     assert "attach-btn" in html
     assert "ref-file-input" in html
+    assert "toggle-password-btn" in html
+    assert "media-photo-btn" in html
+    assert "media-video-btn" in html
+    assert "queue-strip" in html
+    assert "nav-admin" in html
+    assert "nav-help" in html
+    assert "page-admin" in html
+    assert "page-help" in html
+    assert "theme-toggle-btn" in html
+    assert "auth-theme-btn" in html
+    assert "ref-use-prompt-btn" in html
+    assert "ref-copy-prompt-btn" in html
+    assert "nav-analyzer" in html
+    assert "page-analyzer" in html
+    assert "analyzer-file-input" in html
+    assert "analyzer-send-btn" in html
     assert "google-login-btn" in html
     assert "/auth/google" in html
 
@@ -90,11 +118,20 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     css = client.get("/static/style.css").get_data(as_text=True)
     assert "--bg: #000000" in css
     assert "--text: #ffffff" in css
+    assert '[data-theme="white"]' in css
     assert "overflow-y: hidden;" in css
 
     js_res = client.get("/static/app.js")
     assert js_res.status_code == 200
-    assert "autoResizeTextarea" in js_res.get_data(as_text=True)
+    js_text = js_res.get_data(as_text=True)
+    assert "autoResizeTextarea" in js_text
+    assert "copyPromptText" in js_text
+    assert "pastePromptToCreate" in js_text
+    assert "submitAnalyzer" in js_text
+
+    logo_res = client.get("/static/logo.png")
+    assert logo_res.status_code == 200
+    assert len(logo_res.get_data()) > 100
 
 
 def test_02_auth_register_login_logout_and_route_protection(client):
@@ -139,7 +176,10 @@ def test_03_bearer_token_authentication_and_revocation(tmp_path, monkeypatch):
 
     db.reset_db()
     db.init_db(db_url)
+    auth.ensure_seed_accounts()
     auth._tokens.clear()
+    generator._jobs.clear()
+    generator._job_order.clear()
     model_loader.unload_model()
     model_loader.load_model()
     web_app.app.config["TESTING"] = True
@@ -470,6 +510,7 @@ def test_11_models_folder_resolution_and_google_oauth(client, tmp_path, monkeypa
 
     import diffusers
     monkeypatch.setattr(config, "MOCK_MODEL", False)
+    monkeypatch.setattr(model_loader, "check_preflight", lambda: (True, ""))
     monkeypatch.setenv("MODEL_PATH", str(sf_root))
     monkeypatch.setattr(model_loader, "_download_hf_repo", lambda repo: "C:/fake_base_cache")
     monkeypatch.setattr(diffusers, "Flux2Transformer2DModel", _FakeTransformer)
@@ -631,5 +672,271 @@ def test_12_mongodb_backend_and_uri_password_resolution(client, monkeypatch):
     assert len(client.get("/api/prompts").get_json()) == 1
     assert client.delete(f"/api/image/{fname}").status_code == 200
     assert client.get("/api/history").get_json() == []
+
+
+def test_13_video_generation_recording_and_gallery_playback(client):
+    client.post("/api/register", json={"username": "videomaker", "password": "pass123"})
+
+    # /api/jobs requires explicit Photo or Video selection
+    missing_media = client.post("/api/jobs", json={"prompt": "kinetic monochrome spheres"})
+    assert missing_media.status_code == 400
+    assert "Photo or Video" in missing_media.get_json()["error"]
+
+    # Generate recorded WebM video
+    res = client.post("/api/generate", json={"prompt": "kinetic monochrome spheres", "media_type": "video"})
+    assert res.status_code == 200
+    rec = res.get_json()
+    assert rec["media_type"] == "video"
+    assert rec["file"].endswith(".webm")
+    assert rec["duration_sec"] >= 1.0
+
+    vid_path = config.OUTPUT_DIR / rec["file"]
+    assert vid_path.is_file()
+
+    cap = cv2.VideoCapture(str(vid_path))
+    frame_count = 0
+    while True:
+        ok, _ = cap.read()
+        if not ok:
+            break
+        frame_count += 1
+    cap.release()
+    assert frame_count >= 12
+
+    with client.get(f"/outputs/{rec['file']}") as stream_res:
+        assert stream_res.status_code == 200
+        assert stream_res.mimetype == "video/webm"
+
+    with client.get(f"/outputs/{rec['file']}?download=1") as dl_res:
+        assert dl_res.status_code == 200
+        assert "attachment" in dl_res.headers.get("Content-Disposition", "")
+
+    hist = client.get("/api/history").get_json()
+    assert len(hist) == 1 and hist[0]["media_type"] == "video"
+    prompts = client.get("/api/prompts").get_json()
+    assert len(prompts) == 1 and prompts[0]["media_type"] == "video"
+
+    assert client.delete(f"/api/image/{rec['file']}").status_code == 200
+    assert not vid_path.exists()
+
+
+def test_14_run_queue_stop_and_edit_cancel(client, monkeypatch):
+    client.post("/api/register", json={"username": "queueuser", "password": "pass123"})
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_mock_pipe(prompt="", width=1024, height=1024, **_kwargs):
+        started.set()
+        release.wait(timeout=3)
+        from types import SimpleNamespace
+        return SimpleNamespace(images=[Image.new("RGB", (width, height), (20, 20, 20))])
+
+    monkeypatch.setattr(model_loader, "get_pipeline", lambda: slow_mock_pipe)
+
+    j1_res = client.post("/api/jobs", json={"prompt": "first running prompt", "media_type": "photo"})
+    assert j1_res.status_code == 202
+    j1 = j1_res.get_json()
+    assert started.wait(timeout=2)
+
+    j2_res = client.post("/api/jobs", json={"prompt": "second queued prompt", "media_type": "video"})
+    assert j2_res.status_code == 202
+    j2 = j2_res.get_json()
+    assert j2["status"] == "queued"
+
+    # Stop queued job #2 immediately
+    stop2 = client.post(f"/api/jobs/{j2['id']}/stop")
+    assert stop2.status_code == 200
+    assert stop2.get_json()["status"] == "stopped"
+
+    # Stop running job #1 and release slow pipe
+    stop1 = client.post(f"/api/jobs/{j1['id']}/stop")
+    assert stop1.status_code == 200
+    release.set()
+
+    for _ in range(30):
+        jobs = client.get("/api/jobs").get_json()
+        by_id = {j["id"]: j for j in jobs}
+        if by_id[j1["id"]]["status"] == "stopped":
+            break
+        time.sleep(0.05)
+
+    by_id = {j["id"]: j for j in client.get("/api/jobs").get_json()}
+    assert by_id[j1["id"]]["status"] == "stopped"
+    assert by_id[j2["id"]]["status"] == "stopped"
+    assert client.get("/api/history").get_json() == []
+
+
+def test_15_ram_preflight_and_flux_error_messages(client, monkeypatch):
+    client.post("/api/register", json={"username": "ramtester", "password": "pass123"})
+
+    # Simulate an 8 GB CPU-only PC with MOCK_MODEL=0 BEFORE generating
+    monkeypatch.setattr(config, "MOCK_MODEL", False)
+    monkeypatch.setattr(model_loader, "get_system_memory_gb", lambda: (7.9, 1.0))
+
+    import torch
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+
+    model_loader.unload_model()
+    model_loader.load_model()
+
+    st = client.get("/api/status").get_json()
+    assert st["status"] == "error"
+    assert st["can_run_flux"] is False
+    assert "out of RAM memory" in st["preflight_error"]
+
+    # Pre-generation check blocks before trying to generate
+    gen_err = client.post("/api/generate", json={"prompt": "a cat", "media_type": "photo"})
+    assert gen_err.status_code == 503
+    assert "out of RAM memory" in gen_err.get_json()["error"]
+
+    job_err = client.post("/api/jobs", json={"prompt": "a cat", "media_type": "photo"})
+    assert job_err.status_code == 503
+    assert "out of RAM memory" in job_err.get_json()["error"]
+
+    # Simulate FLUX returning no images when model IS marked ready
+    monkeypatch.setattr(config, "MOCK_MODEL", True)
+    model_loader.unload_model()
+    model_loader.load_model()
+    monkeypatch.setattr(model_loader, "get_pipeline", lambda: (lambda **_kw: type("Out", (), {"images": []})()))
+    empty_err = client.post("/api/generate", json={"prompt": "a cat", "media_type": "photo"})
+    assert empty_err.status_code == 500
+    assert "did not return an image" in empty_err.get_json()["error"]
+
+
+def test_16_admin_rag_dashboard_user_permissions_and_grounded_help(client):
+    # 1. Seeded user1 has role 'user' and CANNOT access Admin RAG routes
+    u_login = client.post("/api/login", json={"username": "user1", "password": "user1234"})
+    assert u_login.status_code == 200
+    assert u_login.get_json()["role"] == "user"
+    assert client.get("/api/me").get_json()["role"] == "user"
+
+    assert client.get("/api/admin/rag/documents").status_code == 403
+    assert client.post("/api/admin/rag/documents", json={"title": "Hack", "content": "Nope"}).status_code == 403
+
+    # Help Agent refuses to hallucinate when RAG store has no docs
+    no_docs_help = client.post("/api/help", json={"question": "What is the logo policy?"}).get_json()
+    assert no_docs_help["grounded"] is False
+    assert no_docs_help["sources"] == []
+
+    # 2. Seeded admin logs in and uploads documentation to RAG
+    client.post("/api/logout")
+    a_login = client.post("/api/login", json={"username": "admin", "password": "admin1234"})
+    assert a_login.status_code == 200
+    assert a_login.get_json()["role"] == "admin"
+
+    doc_res = client.post(
+        "/api/admin/rag/documents",
+        data={
+            "title": "Studio Guidelines",
+            "file": (BytesIO(b"All company banners must use monochrome lighting and include the studio emblem in the top corner."), "guide.md"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert doc_res.status_code == 201
+    doc_id = doc_res.get_json()["doc_id"]
+
+    docs_list = client.get("/api/admin/rag/documents").get_json()
+    assert docs_list["total_documents"] == 1
+    assert docs_list["total_chunks"] >= 1
+
+    # 3. Normal user queries Help Agent -> gets grounded answer with source, refuses unrelated topic
+    client.post("/api/logout")
+    client.post("/api/login", json={"username": "user1", "password": "user1234"})
+
+    grounded = client.post("/api/help", json={"question": "How should company banners be styled?"}).get_json()
+    assert grounded["grounded"] is True
+    assert "Studio Guidelines" in grounded["sources"]
+    assert "monochrome lighting" in grounded["answer"]
+
+    ungrounded = client.post("/api/help", json={"question": "How do I configure Kubernetes quantum rockets?"}).get_json()
+    assert ungrounded["grounded"] is False
+    assert ungrounded["sources"] == []
+
+    # 4. Admin deletes doc -> Help Agent no longer answers from deleted doc
+    client.post("/api/logout")
+    client.post("/api/login", json={"username": "admin", "password": "admin1234"})
+    assert client.delete(f"/api/admin/rag/documents/{doc_id}").status_code == 200
+    assert client.get("/api/admin/rag/documents").get_json()["total_documents"] == 0
+
+
+def test_17_analyze_image_endpoint_and_dedup(client):
+    img_bytes = _make_png_bytes(color=(15, 15, 15), size=(200, 200))
+
+    # Unauthenticated blocked
+    assert client.post("/api/analyze-image").status_code == 401
+
+    client.post("/api/register", json={"username": "analyzer", "password": "pass123"})
+
+    # Multipart image upload returns converted prompt immediately
+    res = client.post(
+        "/api/analyze-image",
+        data={"image": (BytesIO(img_bytes), "drop.png")},
+        content_type="multipart/form-data",
+    )
+    assert res.status_code == 200
+    analyzed = res.get_json()["image_prompt"]
+    assert "monochrome" in analyzed
+
+    # Invalid image rejected
+    assert client.post(
+        "/api/analyze-image",
+        data={"image": (BytesIO(b"bad"), "bad.png")},
+        content_type="multipart/form-data",
+    ).status_code == 400
+
+    # When user keeps/uses the analyzed prompt directly with the image attached, it does not duplicate
+    gen = client.post(
+        "/api/generate",
+        data={"prompt": analyzed, "image": (BytesIO(img_bytes), "drop.png"), "media_type": "photo"},
+        content_type="multipart/form-data",
+    )
+    assert gen.status_code == 200
+    data = gen.get_json()
+    assert data["prompt"] == analyzed
+
+
+def test_18_multi_photo_analyzer_page_and_api(client):
+    img_dark = _make_png_bytes(color=(15, 15, 15), size=(160, 160))
+    img_bright = _make_png_bytes(color=(230, 180, 90), size=(160, 160))
+
+    assert client.post("/api/analyze-images").status_code == 401
+    client.post("/api/register", json={"username": "multianalyze", "password": "pass123"})
+
+    # Reject empty request
+    assert client.post("/api/analyze-images", data={}, content_type="multipart/form-data").status_code == 400
+
+    # Reject >8 photos
+    too_many = [("images", (BytesIO(img_dark), f"p{i}.png")) for i in range(9)]
+    assert client.post(
+        "/api/analyze-images",
+        data=dict(images=[item[1] for item in too_many]),
+        content_type="multipart/form-data",
+    ).status_code == 400
+
+    # Multi-photo analysis returns per-photo prompts + combined prompt incorporating optional note
+    res = client.post(
+        "/api/analyze-images",
+        data={
+            "note": "cinematic product shot",
+            "images": [
+                (BytesIO(img_dark), "dark.png"),
+                (BytesIO(img_bright), "warm.png"),
+            ],
+        },
+        content_type="multipart/form-data",
+    )
+    assert res.status_code == 200
+    payload = res.get_json()
+    assert payload["count"] == 2
+    assert len(payload["results"]) == 2
+    assert payload["results"][0]["filename"] == "dark.png"
+    assert payload["results"][1]["filename"] == "warm.png"
+    assert "monochrome" in payload["results"][0]["image_prompt"]
+    assert "cinematic product shot" in payload["combined_prompt"]
+    assert "Photo 1" in payload["combined_prompt"]
+    assert "Photo 2" in payload["combined_prompt"]
+
+
 
 

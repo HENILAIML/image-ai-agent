@@ -181,6 +181,14 @@ def organize_prompt(user_prompt: str, image: Image.Image | None) -> dict:
             "organized_prompt": organized,
         }
 
+    if image_desc.lower() in clean_user.lower():
+        return {
+            "mode": "image+text",
+            "user_prompt": clean_user,
+            "image_prompt": image_desc,
+            "organized_prompt": clean_user,
+        }
+
     organized = (
         f"{clean_user}, inspired by reference ({image_desc}), "
         "cohesive composition and detailed finish"
@@ -190,4 +198,43 @@ def organize_prompt(user_prompt: str, image: Image.Image | None) -> dict:
         "user_prompt": clean_user,
         "image_prompt": image_desc,
         "organized_prompt": organized,
+    }
+
+
+def analyze_images_to_prompts(
+    named_images: list[tuple[str, Image.Image]],
+    note: str = "",
+) -> dict:
+    """Convert one or more uploaded images into individual prompts plus a combined prompt."""
+    clean_note = re.sub(r"\s+", " ", (note or "").strip())
+    results = []
+    descriptions = []
+
+    for idx, (filename, img) in enumerate(named_images, start=1):
+        desc = describe_image(img)
+        organized = organize_prompt(clean_note, img)["organized_prompt"]
+        results.append({
+            "index": idx,
+            "filename": filename or f"photo_{idx}.png",
+            "image_prompt": desc,
+            "organized_prompt": organized,
+        })
+        descriptions.append(desc)
+
+    if not results:
+        return {"results": [], "combined_prompt": clean_note}
+
+    if len(results) == 1:
+        combined = results[0]["organized_prompt"]
+    else:
+        parts = [f"Photo {r['index']} ({r['image_prompt']})" for r in results]
+        joined = "; ".join(parts)
+        if clean_note:
+            combined = f"{clean_note}, combining references: {joined}, cohesive composition, high detail"
+        else:
+            combined = f"unified scene combining references: {joined}, cohesive composition, high detail"
+
+    return {
+        "results": results,
+        "combined_prompt": combined,
     }

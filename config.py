@@ -115,6 +115,20 @@ MOCK_MODEL = os.environ.get("MOCK_MODEL", "0").lower() in ("1", "true", "yes")
 CAPTION_MODEL = os.environ.get("CAPTION_MODEL", "Salesforce/blip-image-captioning-base")
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "15"))
 
+# Admin & standard user accounts seeded from .env
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+USER_USERNAME = os.environ.get("USER_USERNAME", "user1")
+USER_PASSWORD = os.environ.get("USER_PASSWORD", "")
+
+# Hardware memory thresholds for FLUX.2 pre-flight check (when MOCK_MODEL=0)
+MIN_CPU_RAM_GB = float(os.environ.get("MIN_CPU_RAM_GB", "16.0"))
+MIN_FREE_RAM_GB = float(os.environ.get("MIN_FREE_RAM_GB", "3.5"))
+
+# Video generation defaults
+VIDEO_FPS = int(os.environ.get("VIDEO_FPS", "12"))
+VIDEO_FRAMES = int(os.environ.get("VIDEO_FRAMES", "24"))
+
 # Reference image upload, SmolVLM analysis, prompt enhancement & reference generation settings
 MAX_REF_UPLOAD_MB = int(os.environ.get("MAX_REF_UPLOAD_MB", "5"))
 MAX_REF_IMAGE_DIM = int(os.environ.get("MAX_REF_IMAGE_DIM", "4096"))

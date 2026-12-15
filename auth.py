@@ -1,4 +1,4 @@
-"""User authentication (MongoDB/SQL local accounts + Google OAuth 2.0 + Bearer tokens)."""
+"""User authentication (MongoDB/SQL local & admin/user roles + Google OAuth 2.0 + Bearer tokens)."""
 from functools import wraps
 import json
 import os
@@ -11,7 +11,6 @@ import urllib.parse
 import urllib.request
 
 import certifi
-
 from flask import g, jsonify, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -43,6 +42,32 @@ def get_secret_key() -> str:
     return generated
 
 
+def ensure_seed_accounts() -> None:
+    """Ensure .env configured admin and standard user accounts exist with proper roles."""
+    now = int(time.time())
+    admin_user = (os.environ.get("ADMIN_USERNAME", config.ADMIN_USERNAME) or "").strip()
+    admin_pass = os.environ.get("ADMIN_PASSWORD", config.ADMIN_PASSWORD) or ""
+    if admin_user and admin_pass:
+        db.upsert_seed_user(
+            username_key=admin_user.lower(),
+            username=admin_user,
+            password_hash=generate_password_hash(admin_pass),
+            role="admin",
+            created_at=now,
+        )
+
+    demo_user = (os.environ.get("USER_USERNAME", config.USER_USERNAME) or "").strip()
+    demo_pass = os.environ.get("USER_PASSWORD", config.USER_PASSWORD) or ""
+    if demo_user and demo_pass and demo_user.lower() != admin_user.lower():
+        db.upsert_seed_user(
+            username_key=demo_user.lower(),
+            username=demo_user,
+            password_hash=generate_password_hash(demo_pass),
+            role="user",
+            created_at=now,
+        )
+
+
 def _migrate_legacy_users_if_needed() -> None:
     """Import legacy users.json entries into DB once if no users exist yet."""
     path = config.USERS_FILE
@@ -67,17 +92,18 @@ def _migrate_legacy_users_if_needed() -> None:
                 username_key=ukey,
                 username=uname,
                 password_hash=rec["password_hash"],
+                role="user",
                 auth_provider="local",
                 created_at=int(rec.get("created_at") or time.time()),
             )
 
 
 def register_user(username: str, password: str) -> tuple[bool, str]:
-    """Register a new local user account. Returns (ok, error_message)."""
+    """Register a new standard user account. Returns (ok, error_message)."""
     username = (username or "").strip()
     if not _USERNAME_RE.match(username):
         return False, "Username must be 3-32 characters (letters, numbers, ., _, -)."
-    if not password or len(password) < 4:
+    if password is None or len(password) < 4:
         return False, "Password must be at least 4 characters."
     if len(password) > 128:
         return False, "Password is too long."
@@ -91,14 +117,15 @@ def register_user(username: str, password: str) -> tuple[bool, str]:
         username_key=key,
         username=username,
         password_hash=generate_password_hash(password),
+        role="user",
         auth_provider="local",
         created_at=int(time.time()),
     )
     return True, ""
 
 
-def authenticate_user(username: str, password: str) -> str | None:
-    """Verify local credentials and return canonical username, or None."""
+def authenticate_user_info(username: str, password: str) -> dict | None:
+    """Verify local credentials and return {'username', 'role'}, or None."""
     username = (username or "").strip()
     if not username or not password:
         return None
@@ -108,7 +135,23 @@ def authenticate_user(username: str, password: str) -> str | None:
         return None
     if not check_password_hash(user["password_hash"], password):
         return None
-    return user["username"]
+    return {"username": user["username"], "role": user.get("role", "user") or "user"}
+
+
+def authenticate_user(username: str, password: str) -> str | None:
+    """Verify local credentials and return canonical username, or None."""
+    info = authenticate_user_info(username, password)
+    return info["username"] if info else None
+
+
+def get_user_role(username: str) -> str:
+    """Look up the role ('admin' or 'user') for a username."""
+    if not username:
+        return "user"
+    rec = db.get_user_by_username(username.strip().lower())
+    if rec:
+        return rec.get("role", "user") or "user"
+    return "user"
 
 
 # ---------------- GOOGLE OAUTH 2.0 ----------------
@@ -210,6 +253,7 @@ def get_or_create_google_user(userinfo: dict) -> str:
         username=candidate,
         password_hash=None,
         email=email,
+        role="user",
         auth_provider="google",
         google_sub=sub,
         created_at=int(time.time()),
@@ -243,54 +287,15 @@ def _extract_bearer_token() -> str | None:
 
 
 def get_current_user() -> str | None:
-    """Return the authenticated username from Bearer token (if sent) or session cookie."""
+    """Return the authenticated username from session cookie or Bearer token."""
+    user = session.get("username")
+    if user:
+        return user
     token = _extract_bearer_token()
     if token:
         with _auth_lock:
             return _tokens.get(token)
-    user = session.get("username")
-    if user:
-        return user
     return None
-
-
-def is_admin_user(username: str | None) -> bool:
-    """Return True when the given username has server-side admin privileges."""
-    if not username:
-        return False
-    key = username.strip().lower()
-    if key in config.RAG_ADMIN_USERS:
-        return True
-    record = db.get_user_by_username(key)
-    return bool(record and record.get("is_admin"))
-
-
-def ensure_admin_user() -> None:
-    """Ensure the configured ADMIN_USERNAME exists with server-side admin rights."""
-    uname = (config.ADMIN_USERNAME or "").strip()
-    if not uname:
-        return
-    ukey = uname.lower()
-    existing = db.get_user_by_username(ukey)
-    pwd = (config.ADMIN_PASSWORD or "").strip()
-    if existing is None:
-        if not pwd:
-            return
-        db.create_user(
-            username_key=ukey,
-            username=uname,
-            password_hash=generate_password_hash(pwd),
-            auth_provider="local",
-            created_at=int(time.time()),
-            is_admin=True,
-        )
-        return
-
-    new_hash = None
-    if pwd and (not existing.get("password_hash") or not check_password_hash(existing["password_hash"], pwd)):
-        new_hash = generate_password_hash(pwd)
-    if not existing.get("is_admin") or new_hash is not None:
-        db.set_user_admin(ukey, True, password_hash=new_hash)
 
 
 def login_required(fn):
@@ -301,19 +306,17 @@ def login_required(fn):
         if not user:
             return jsonify({"error": "Authentication required."}), 401
         g.current_user = user
+        g.current_role = get_user_role(user)
         return fn(*args, **kwargs)
     return wrapper
 
 
 def admin_required(fn):
-    """Require an authenticated admin user (401 unauthenticated, 403 non-admin)."""
+    """Require an authenticated administrator for admin/RAG upload routes."""
     @wraps(fn)
+    @login_required
     def wrapper(*args, **kwargs):
-        user = get_current_user()
-        if not user:
-            return jsonify({"error": "Authentication required."}), 401
-        if not is_admin_user(user):
-            return jsonify({"error": "Admin privileges required."}), 403
-        g.current_user = user
+        if getattr(g, "current_role", "user") != "admin":
+            return jsonify({"error": "Administrator permissions required."}), 403
         return fn(*args, **kwargs)
     return wrapper
