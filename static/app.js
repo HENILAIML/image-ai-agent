@@ -3,12 +3,13 @@
 
   const state = {
     token: localStorage.getItem("auth_token") || "",
+    csrfToken: "",
     username: "",
     loggedIn: false,
     authMode: "login",
     route: "create",
     serverReady: false,
-    statusTimer: null,
+    statusPoller: null,
     generating: false,
     uploadingRef: false,
     analyzingRef: false,
@@ -16,6 +17,7 @@
     genTimer: null,
     history: [],
     prompts: [],
+    systemOverview: null,
     referenceFile: null,
     referencePreviewUrl: "",
     referenceImageId: "",
@@ -23,9 +25,11 @@
     referenceWidth: 0,
     referenceHeight: 0,
     referenceAnalysis: null,
+    referenceAnalysisElapsed: null,
     referenceSize: 512,
     modalItem: null,
-    modalDeleteConfirm: false
+    modalDeleteConfirm: false,
+    lastFocusedEl: null
   };
 
   const els = {
@@ -38,6 +42,7 @@
     authSubmit: document.getElementById("auth-submit"),
     authSwitchHint: document.getElementById("auth-switch-hint"),
     authToggle: document.getElementById("auth-toggle"),
+    googleLoginBtn: document.getElementById("google-login-btn"),
 
     workspaceShell: document.getElementById("workspace-shell"),
     sidebar: document.getElementById("sidebar"),
@@ -45,7 +50,9 @@
     sidebarOpen: document.getElementById("sidebar-open"),
     sidebarClose: document.getElementById("sidebar-close"),
 
+    navDashboard: document.getElementById("nav-dashboard"),
     navCreate: document.getElementById("nav-create"),
+    navAnalyze: document.getElementById("nav-analyze"),
     navGallery: document.getElementById("nav-gallery"),
     galleryBadge: document.getElementById("gallery-badge"),
 
@@ -61,8 +68,67 @@
     statusPill: document.getElementById("status-pill"),
     statusText: document.getElementById("status-text"),
 
+    pageDashboard: document.getElementById("page-dashboard"),
     pageCreate: document.getElementById("page-create"),
+    pageAnalyze: document.getElementById("page-analyze"),
     pageGallery: document.getElementById("page-gallery"),
+
+    dashError: document.getElementById("dash-error"),
+    dashRefreshBtn: document.getElementById("dash-refresh-btn"),
+    dashOpenCreateBtn: document.getElementById("dash-open-create-btn"),
+    dashOpenAnalyzeBtn: document.getElementById("dash-open-analyze-btn"),
+    dashOpenGalleryBtn: document.getElementById("dash-open-gallery-btn"),
+    dashGenBadge: document.getElementById("dash-gen-badge"),
+    dashGenTitle: document.getElementById("dash-gen-title"),
+    dashGenMeta: document.getElementById("dash-gen-meta"),
+    dashAnaBadge: document.getElementById("dash-ana-badge"),
+    dashAnaTitle: document.getElementById("dash-ana-title"),
+    dashAnaMeta: document.getElementById("dash-ana-meta"),
+    dashLockBadge: document.getElementById("dash-lock-badge"),
+    dashDbValue: document.getElementById("dash-db-value"),
+    dashLockMeta: document.getElementById("dash-lock-meta"),
+    dashLibValue: document.getElementById("dash-lib-value"),
+    dashLibMeta: document.getElementById("dash-lib-meta"),
+    dashRecentEmpty: document.getElementById("dash-recent-empty"),
+    dashRecentGrid: document.getElementById("dash-recent-grid"),
+
+    analyzeError: document.getElementById("analyze-error"),
+    analyzeFileInput: document.getElementById("analyze-file-input"),
+    analyzeDropzone: document.getElementById("analyze-dropzone"),
+    analyzePreviewImg: document.getElementById("analyze-preview-img"),
+    analyzeDropHint: document.getElementById("analyze-drop-hint"),
+    analyzeFileMeta: document.getElementById("analyze-file-meta"),
+    analyzePageBtn: document.getElementById("analyze-page-btn"),
+    analyzeReplaceBtn: document.getElementById("analyze-replace-btn"),
+    analyzeRemoveBtn: document.getElementById("analyze-remove-btn"),
+    analyzePageTime: document.getElementById("analyze-page-time"),
+    analyzeEmptyResult: document.getElementById("analyze-empty-result"),
+    analyzePageResult: document.getElementById("analyze-page-result"),
+    analyzePageDesc: document.getElementById("analyze-page-desc"),
+    analyzeRowObjects: document.getElementById("analyze-row-objects"),
+    analyzeChipsObjects: document.getElementById("analyze-chips-objects"),
+    analyzeRowProducts: document.getElementById("analyze-row-products"),
+    analyzeChipsProducts: document.getElementById("analyze-chips-products"),
+    analyzeRowColors: document.getElementById("analyze-row-colors"),
+    analyzeChipsColors: document.getElementById("analyze-chips-colors"),
+    analyzeRowBackground: document.getElementById("analyze-row-background"),
+    analyzeTextBackground: document.getElementById("analyze-text-background"),
+    analyzeRowCharacteristics: document.getElementById("analyze-row-characteristics"),
+    analyzeChipsCharacteristics: document.getElementById("analyze-chips-characteristics"),
+    analyzeRowComposition: document.getElementById("analyze-row-composition"),
+    analyzeTextComposition: document.getElementById("analyze-text-composition"),
+    analyzeOriginalPrompt: document.getElementById("analyze-original-prompt"),
+    analyzeEnhanceBtn: document.getElementById("analyze-enhance-btn"),
+    analyzeOpenCreateBtn: document.getElementById("analyze-open-create-btn"),
+    analyzeEnhancedPrompt: document.getElementById("analyze-enhanced-prompt"),
+    analyzeStrengthSlider: document.getElementById("analyze-strength-slider"),
+    analyzeStrengthValue: document.getElementById("analyze-strength-value"),
+    analyzeGenerateBtn: document.getElementById("analyze-generate-btn"),
+    analyzeGenStatus: document.getElementById("analyze-gen-status"),
+    analyzeResultBox: document.getElementById("analyze-result-box"),
+    analyzeResultImg: document.getElementById("analyze-result-img"),
+    analyzeResultDownload: document.getElementById("analyze-result-download"),
+    analyzeViewGalleryBtn: document.getElementById("analyze-view-gallery-btn"),
 
     createFeed: document.getElementById("create-feed"),
     emptyStage: document.getElementById("empty-stage"),
@@ -119,12 +185,14 @@
   };
 
   function authHeaders(extra) {
-    const headers = Object.assign({}, extra || {});
-    if (state.token) {
-      headers["Authorization"] = "Bearer " + state.token;
-    }
-    return headers;
+    return window.StudioShared.buildAuthHeaders(extra, "GET");
   }
+
+  window.StudioShared.configure({
+    getAuthToken: function () { return state.token; },
+    getCsrfToken: function () { return state.csrfToken; },
+    onUnauthorized: function () { clearSession(); }
+  });
 
   function showNotice(el, message) {
     if (!message) {
@@ -148,10 +216,12 @@
 
   function clearSession() {
     state.token = "";
+    state.csrfToken = "";
     state.username = "";
     state.loggedIn = false;
     state.history = [];
     state.prompts = [];
+    state.systemOverview = null;
     state.serverReady = false;
     clearReferenceImage(false);
     localStorage.removeItem("auth_token");
@@ -194,50 +264,107 @@
     });
   }
 
-  function renderAnalysisCard(analysis, elapsedSeconds) {
+  function renderAnalysisToTargets(analysis, elapsedSeconds, targets) {
     if (!analysis) {
-      els.refAnalysisCard.hidden = true;
+      targets.container.hidden = true;
       return;
     }
-    els.refAnalysisDesc.textContent = analysis.description || "No description detected.";
-    els.refAnalysisTime.textContent = typeof elapsedSeconds === "number"
+    targets.desc.textContent = analysis.description || "No description detected.";
+    targets.time.textContent = typeof elapsedSeconds === "number"
       ? "Analyzed in " + elapsedSeconds.toFixed(1) + "s"
       : "";
 
     const objects = Array.isArray(analysis.objects) ? analysis.objects : [];
-    els.refRowObjects.hidden = objects.length === 0;
-    renderChipList(els.refChipsObjects, objects, false);
+    targets.rowObjects.hidden = objects.length === 0;
+    renderChipList(targets.chipsObjects, objects, false);
 
     const products = Array.isArray(analysis.products) ? analysis.products : [];
-    els.refRowProducts.hidden = products.length === 0;
-    renderChipList(els.refChipsProducts, products, false);
+    targets.rowProducts.hidden = products.length === 0;
+    renderChipList(targets.chipsProducts, products, false);
 
     const colors = Array.isArray(analysis.main_colors) ? analysis.main_colors : [];
-    els.refRowColors.hidden = colors.length === 0;
-    renderChipList(els.refChipsColors, colors, true);
+    targets.rowColors.hidden = colors.length === 0;
+    renderChipList(targets.chipsColors, colors, true);
 
     const bg = (analysis.background || "").trim();
-    els.refRowBackground.hidden = !bg;
-    els.refTextBackground.textContent = bg;
+    targets.rowBackground.hidden = !bg;
+    targets.textBackground.textContent = bg;
 
     const chars = Array.isArray(analysis.product_characteristics) ? analysis.product_characteristics : [];
-    els.refRowCharacteristics.hidden = chars.length === 0;
-    renderChipList(els.refChipsCharacteristics, chars, false);
+    targets.rowCharacteristics.hidden = chars.length === 0;
+    renderChipList(targets.chipsCharacteristics, chars, false);
 
     const comp = (analysis.visual_composition || "").trim();
-    els.refRowComposition.hidden = !comp;
-    els.refTextComposition.textContent = comp;
+    targets.rowComposition.hidden = !comp;
+    targets.textComposition.textContent = comp;
 
-    els.refAnalysisCard.hidden = false;
+    targets.container.hidden = false;
+  }
+
+  function renderAnalysisCard(analysis, elapsedSeconds) {
+    renderAnalysisToTargets(analysis, elapsedSeconds, {
+      container: els.refAnalysisCard,
+      desc: els.refAnalysisDesc,
+      time: els.refAnalysisTime,
+      rowObjects: els.refRowObjects,
+      chipsObjects: els.refChipsObjects,
+      rowProducts: els.refRowProducts,
+      chipsProducts: els.refChipsProducts,
+      rowColors: els.refRowColors,
+      chipsColors: els.refChipsColors,
+      rowBackground: els.refRowBackground,
+      textBackground: els.refTextBackground,
+      rowCharacteristics: els.refRowCharacteristics,
+      chipsCharacteristics: els.refChipsCharacteristics,
+      rowComposition: els.refRowComposition,
+      textComposition: els.refTextComposition
+    });
+
+    if (els.analyzeEmptyResult) {
+      els.analyzeEmptyResult.hidden = Boolean(analysis);
+    }
+    renderAnalysisToTargets(analysis, elapsedSeconds, {
+      container: els.analyzePageResult,
+      desc: els.analyzePageDesc,
+      time: els.analyzePageTime,
+      rowObjects: els.analyzeRowObjects,
+      chipsObjects: els.analyzeChipsObjects,
+      rowProducts: els.analyzeRowProducts,
+      chipsProducts: els.analyzeChipsProducts,
+      rowColors: els.analyzeRowColors,
+      chipsColors: els.analyzeChipsColors,
+      rowBackground: els.analyzeRowBackground,
+      textBackground: els.analyzeTextBackground,
+      rowCharacteristics: els.analyzeRowCharacteristics,
+      chipsCharacteristics: els.analyzeChipsCharacteristics,
+      rowComposition: els.analyzeRowComposition,
+      textComposition: els.analyzeTextComposition
+    });
+  }
+
+  function syncSharedRefControls() {
+    const hasUploadedRef = Boolean(state.referenceImageId);
+    if (hasUploadedRef && state.referenceUrl) {
+      els.analyzePreviewImg.src = state.referenceUrl;
+      els.analyzePreviewImg.hidden = false;
+      els.analyzeDropHint.hidden = true;
+      els.analyzeFileMeta.textContent = (state.referenceWidth && state.referenceHeight)
+        ? state.referenceWidth + " x " + state.referenceHeight + " px"
+        : "Reference ready";
+    } else {
+      els.analyzePreviewImg.src = "";
+      els.analyzePreviewImg.hidden = true;
+      els.analyzeDropHint.hidden = false;
+      els.analyzeFileMeta.textContent = "Max 5 MB · JPG, PNG, WEBP";
+    }
   }
 
   async function deleteRemoteReference(imageId) {
     if (!imageId) return;
     try {
-      await fetch("/api/image-analysis/" + encodeURIComponent(imageId), {
+      await window.StudioShared.apiFetch("/api/image-analysis/" + encodeURIComponent(imageId), {
         method: "DELETE",
-        headers: authHeaders(),
-        credentials: "same-origin"
+        silentBusyToast: true
       });
     } catch (_err) {
       // Ignore network errors during cleanup
@@ -245,8 +372,9 @@
   }
 
   async function setReferenceImage(file) {
+    const activeErrEl = state.route === "analyze" ? els.analyzeError : els.generateError;
     if (!file) {
-      showNotice(els.generateError, "Please select an image file.");
+      showNotice(activeErrEl, "Please select an image file.");
       return;
     }
     if (state.uploadingRef || state.analyzingRef || state.enhancingPrompt || state.generating) {
@@ -255,10 +383,12 @@
 
     const oldId = state.referenceImageId;
     showNotice(els.generateError, "");
+    showNotice(els.analyzeError, "");
     state.uploadingRef = true;
     els.refPreviewRow.hidden = false;
     els.refName.textContent = file.name || "Uploading reference...";
     els.refHint.textContent = "Uploading and validating image...";
+    els.analyzeFileMeta.textContent = "Uploading and validating...";
     updateGenerateAvailability();
 
     try {
@@ -270,23 +400,18 @@
 
       const formData = new FormData();
       formData.append("image", file, file.name || "reference.png");
-      const res = await fetch("/api/image-analysis/upload", {
+      const res = await window.StudioShared.apiFetch("/api/image-analysis/upload", {
         method: "POST",
-        headers: authHeaders(),
-        credentials: "same-origin",
         body: formData
       });
-      if (res.status === 401) {
-        clearSession();
-        return;
-      }
-      const data = await res.json().catch(function () { return {}; });
+      if (res.unauthorized) return;
       if (!res.ok) {
         clearReferenceImage(false);
-        showNotice(els.generateError, data.error || "Reference image upload failed.");
+        showNotice(activeErrEl, res.error || "Reference image upload failed.");
         return;
       }
 
+      const data = res.data;
       if (state.referencePreviewUrl) {
         URL.revokeObjectURL(state.referencePreviewUrl);
       }
@@ -297,6 +422,7 @@
       state.referenceWidth = data.width || 0;
       state.referenceHeight = data.height || 0;
       state.referenceAnalysis = null;
+      state.referenceAnalysisElapsed = null;
 
       els.refThumb.src = data.url;
       els.refName.textContent = file.name || "Reference image";
@@ -307,12 +433,18 @@
       els.refWorkspacePanel.hidden = false;
       els.refAnalysisCard.hidden = true;
       els.enhancedPromptInput.value = "";
+      els.analyzeEnhancedPrompt.value = "";
+      els.analyzeResultBox.hidden = true;
+      renderAnalysisCard(null, null);
+      syncSharedRefControls();
+      window.StudioShared.showToast("Reference image uploaded.");
     } catch (_err) {
       clearReferenceImage(false);
-      showNotice(els.generateError, "Network error while uploading reference image.");
+      showNotice(activeErrEl, "Network error while uploading reference image.");
     } finally {
       state.uploadingRef = false;
       els.refFileInput.value = "";
+      els.analyzeFileInput.value = "";
       updateGenerateAvailability();
     }
   }
@@ -333,12 +465,18 @@
     state.referenceWidth = 0;
     state.referenceHeight = 0;
     state.referenceAnalysis = null;
+    state.referenceAnalysisElapsed = null;
     els.refThumb.src = "";
     els.refFileInput.value = "";
+    els.analyzeFileInput.value = "";
     els.refPreviewRow.hidden = true;
     els.refWorkspacePanel.hidden = true;
     els.refAnalysisCard.hidden = true;
     els.enhancedPromptInput.value = "";
+    els.analyzeEnhancedPrompt.value = "";
+    els.analyzeResultBox.hidden = true;
+    renderAnalysisCard(null, null);
+    syncSharedRefControls();
     updateGenerateAvailability();
   }
 
@@ -355,10 +493,28 @@
     showNotice(els.authError, "");
   }
 
+  async function refreshAuthProviders() {
+    if (!els.googleLoginBtn) return;
+    try {
+      const res = await window.StudioShared.apiFetch("/api/auth/providers", {
+        skipUnauthorizedHandler: true,
+        silentBusyToast: true
+      });
+      if (res.ok && res.data && res.data.google === false) {
+        els.googleLoginBtn.hidden = true;
+      } else {
+        els.googleLoginBtn.hidden = false;
+      }
+    } catch (_err) {
+      // Keep default state on transient failure
+    }
+  }
+
   function renderAuthView() {
     els.authScreen.hidden = false;
     els.workspaceShell.hidden = true;
     renderAuthMode();
+    refreshAuthProviders();
     const params = new URLSearchParams(window.location.search);
     const oauthErr = params.get("auth_error");
     if (oauthErr) {
@@ -384,16 +540,16 @@
 
   async function checkSession() {
     try {
-      const res = await fetch("/api/me", {
-        headers: authHeaders(),
-        credentials: "same-origin"
+      const res = await window.StudioShared.apiFetch("/api/me", {
+        skipUnauthorizedHandler: true,
+        silentBusyToast: true
       });
       if (!res.ok) {
         clearSession();
         return;
       }
-      const data = await res.json();
-      state.username = data.username || "User";
+      state.username = res.data.username || "User";
+      state.csrfToken = res.data.csrf_token || "";
       state.loggedIn = true;
       renderWorkspaceView();
     } catch (_err) {
@@ -416,17 +572,16 @@
 
     const endpoint = state.authMode === "login" ? "/api/login" : "/api/register";
     try {
-      const res = await fetch(endpoint, {
+      const res = await window.StudioShared.apiFetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
+        skipUnauthorizedHandler: true,
         body: JSON.stringify({ username: username, password: password })
       });
-      const data = await res.json().catch(function () { return {}; });
       if (!res.ok) {
-        showNotice(els.authError, data.error || "Authentication failed.");
+        showNotice(els.authError, res.error || "Authentication failed.");
         return;
       }
+      const data = res.data;
       if (data.token) {
         state.token = data.token;
         localStorage.setItem("auth_token", data.token);
@@ -435,7 +590,7 @@
       state.loggedIn = true;
       els.authForm.reset();
       window.location.hash = "#/create";
-      renderWorkspaceView();
+      await checkSession();
     } catch (_err) {
       showNotice(els.authError, "Network error. Could not reach server.");
     } finally {
@@ -445,10 +600,10 @@
 
   async function logout() {
     try {
-      await fetch("/api/logout", {
+      await window.StudioShared.apiFetch("/api/logout", {
         method: "POST",
-        headers: authHeaders(),
-        credentials: "same-origin"
+        skipUnauthorizedHandler: true,
+        silentBusyToast: true
       });
     } catch (_err) {
       // Clear client session even if request fails
@@ -464,19 +619,44 @@
   function syncRoute() {
     if (!state.loggedIn) return;
     const raw = window.location.hash.replace(/^#\/?/, "");
-    const route = raw === "gallery" ? "gallery" : "create";
+    const route = (raw === "gallery" || raw === "dashboard" || raw === "analyze") ? raw : "create";
     state.route = route;
 
+    els.pageDashboard.hidden = route !== "dashboard";
     els.pageCreate.hidden = route !== "create";
+    els.pageAnalyze.hidden = route !== "analyze";
     els.pageGallery.hidden = route !== "gallery";
 
-    els.navCreate.classList.toggle("active", route === "create");
-    els.navGallery.classList.toggle("active", route === "gallery");
-    els.pageHeading.textContent = route === "gallery" ? "Gallery" : "New Generation";
+    const navPairs = [
+      [els.navDashboard, "dashboard", "Dashboard"],
+      [els.navCreate, "create", "Image Generation"],
+      [els.navAnalyze, "analyze", "Image Analysis"],
+      [els.navGallery, "gallery", "Gallery"]
+    ];
+    navPairs.forEach(function (pair) {
+      const btn = pair[0];
+      const key = pair[1];
+      const active = route === key;
+      btn.classList.toggle("active", active);
+      if (active) {
+        btn.setAttribute("aria-current", "page");
+        els.pageHeading.textContent = pair[2];
+      } else {
+        btn.removeAttribute("aria-current");
+      }
+    });
 
     if (route === "gallery") {
       showNotice(els.galleryError, "");
       renderGallery();
+    } else if (route === "dashboard") {
+      showNotice(els.dashError, "");
+      loadSystemOverview();
+      renderDashboard();
+    } else if (route === "analyze") {
+      showNotice(els.analyzeError, "");
+      syncSharedRefControls();
+      updateGenerateAvailability();
     } else {
       els.promptInput.focus();
     }
@@ -494,11 +674,13 @@
     closeMobileSidebar();
   }
 
-  // ---------------- MODEL STATUS ----------------
+  // ---------------- MODEL STATUS & DASHBOARD ----------------
   function updateGenerateAvailability() {
     const busy = state.uploadingRef || state.analyzingRef || state.enhancingPrompt || state.generating;
     const hasText = Boolean(els.promptInput.value.trim());
     const hasEnhanced = Boolean(els.enhancedPromptInput.value.trim());
+    const hasAnalyzeOrig = Boolean(els.analyzeOriginalPrompt.value.trim());
+    const hasAnalyzeEnh = Boolean(els.analyzeEnhancedPrompt.value.trim());
     const hasUploadedRef = Boolean(state.referenceImageId);
 
     els.attachBtn.disabled = busy;
@@ -507,29 +689,35 @@
     els.refClearBtn.disabled = busy || (!hasUploadedRef && !state.uploadingRef);
     els.enhancePromptBtn.disabled = busy || !hasUploadedRef;
     els.strengthSlider.disabled = busy;
-    document.querySelectorAll(".ref-size-pill").forEach(function (btn) {
+    document.querySelectorAll(".ref-size-pill, .analyze-size-pill").forEach(function (btn) {
       btn.disabled = busy;
     });
 
     els.refGenerateBtn.disabled = busy || !state.serverReady || !hasUploadedRef || (!hasEnhanced && !hasText);
     els.generateBtn.disabled = busy || !state.serverReady || (!hasText && !hasUploadedRef);
 
+    els.analyzePageBtn.disabled = busy || !hasUploadedRef;
+    els.analyzeReplaceBtn.disabled = busy || !hasUploadedRef;
+    els.analyzeRemoveBtn.disabled = busy || (!hasUploadedRef && !state.uploadingRef);
+    els.analyzeEnhanceBtn.disabled = busy || !hasUploadedRef;
+    els.analyzeOpenCreateBtn.disabled = busy || !hasUploadedRef;
+    els.analyzeStrengthSlider.disabled = busy;
+    els.analyzeGenerateBtn.disabled = busy || !state.serverReady || !hasUploadedRef || (!hasAnalyzeEnh && !hasAnalyzeOrig);
+
     els.analyzeBtn.textContent = state.analyzingRef ? "Analyzing..." : "Analyze Image";
+    els.analyzePageBtn.textContent = state.analyzingRef ? "Analyzing..." : "Analyze Image";
     els.enhancePromptBtn.textContent = state.enhancingPrompt ? "Enhancing..." : "Enhance Prompt";
+    els.analyzeEnhanceBtn.textContent = state.enhancingPrompt ? "Enhancing..." : "Enhance Prompt";
     els.refGenerateBtn.textContent = state.generating ? "Generating..." : "Generate Image";
+    els.analyzeGenerateBtn.textContent = state.generating ? "Generating..." : "Generate Image";
   }
 
   async function checkStatus() {
     try {
-      const res = await fetch("/api/status", {
-        headers: authHeaders(),
-        credentials: "same-origin"
-      });
-      if (res.status === 401) {
-        clearSession();
-        return;
-      }
-      const data = await res.json();
+      const res = await window.StudioShared.apiFetch("/api/status", { silentBusyToast: true });
+      if (res.unauthorized) return;
+      if (!res.ok) throw new Error("status failed");
+      const data = res.data;
       els.statusPill.classList.remove("ready", "loading");
 
       if (data.status === "ready") {
@@ -555,59 +743,128 @@
   }
 
   function startStatusPolling() {
-    if (state.serverReady || state.statusTimer) return;
-    checkStatus();
-    state.statusTimer = setInterval(checkStatus, 3000);
+    if (state.serverReady) return;
+    if (!state.statusPoller) {
+      state.statusPoller = window.StudioShared.createPoller(checkStatus, 3000);
+    }
+    state.statusPoller.start();
   }
 
   function stopStatusPolling() {
-    if (state.statusTimer) {
-      clearInterval(state.statusTimer);
-      state.statusTimer = null;
+    if (state.statusPoller) {
+      state.statusPoller.stop();
     }
+  }
+
+  async function loadSystemOverview() {
+    try {
+      const res = await window.StudioShared.apiFetch("/api/system/overview", { silentBusyToast: true });
+      if (res.unauthorized) return;
+      if (!res.ok) {
+        showNotice(els.dashError, res.error || "Could not load system overview.");
+        return;
+      }
+      state.systemOverview = res.data;
+      renderDashboard();
+    } catch (_err) {
+      showNotice(els.dashError, "Network error loading dashboard status.");
+    }
+  }
+
+  function renderDashboard() {
+    const ov = state.systemOverview;
+    if (ov) {
+      const gen = ov.generation || {};
+      const genReady = gen.status === "ready";
+      els.dashGenBadge.textContent = gen.status || "unknown";
+      els.dashGenBadge.classList.toggle("is-ready", genReady);
+      els.dashGenTitle.textContent = gen.dtype === "mock" ? "Flux.2 Klein (Preview)" : "Flux.2 Klein";
+      els.dashGenMeta.textContent = (gen.device || "Pending") + (gen.dtype ? " · " + gen.dtype : "");
+
+      const ana = ov.analysis || {};
+      els.dashAnaBadge.textContent = ana.loaded ? "Loaded" : "Standby";
+      els.dashAnaBadge.classList.toggle("is-ready", Boolean(ana.loaded));
+      els.dashAnaTitle.textContent = ana.model || "SmolVLM-500M-Instruct";
+      els.dashAnaMeta.textContent = (ana.device || "cpu") + " · " + (ana.dtype || "float32") + (ana.loaded ? " · Cached in RAM" : " · Lazy-loaded on first Analyze");
+
+      els.dashLockBadge.textContent = ov.lock_busy ? "Busy" : "Idle";
+      els.dashLockBadge.classList.toggle("is-busy", Boolean(ov.lock_busy));
+      els.dashLockBadge.classList.toggle("is-ready", !ov.lock_busy);
+      els.dashDbValue.textContent = ov.db_backend ? ov.db_backend.toUpperCase() + " Connected" : "Connected";
+      els.dashLockMeta.textContent = ov.lock_busy ? "An AI job currently holds the processing lock." : "Processing lock idle · VRAM: " + (ov.vram_gb ? ov.vram_gb + " GB" : "CPU mode");
+    }
+
+    const totalImgs = state.history.length;
+    const totalPrompts = state.prompts.length;
+    els.dashLibValue.textContent = totalImgs + (totalImgs === 1 ? " image" : " images");
+    els.dashLibMeta.textContent = totalPrompts + " / 20 recent prompts stored";
+
+    els.dashRecentGrid.setAttribute("aria-busy", "true");
+    els.dashRecentGrid.textContent = "";
+    const recent = state.history.slice(0, 4);
+    els.dashRecentEmpty.hidden = recent.length > 0;
+    recent.forEach(function (item) {
+      const card = document.createElement("article");
+      card.className = "dash-recent-card";
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "gallery-thumb-btn";
+      btn.title = item.prompt || "View image";
+      const img = document.createElement("img");
+      img.src = "/outputs/" + encodeURIComponent(item.file);
+      img.alt = item.prompt || "Generated image";
+      img.loading = "lazy";
+      btn.appendChild(img);
+      btn.addEventListener("click", function () { openModal(item); });
+
+      const cap = document.createElement("p");
+      cap.className = "dash-recent-caption";
+      cap.textContent = item.prompt || "Generated image";
+
+      card.appendChild(btn);
+      card.appendChild(cap);
+      els.dashRecentGrid.appendChild(card);
+    });
+    els.dashRecentGrid.removeAttribute("aria-busy");
   }
 
   // ---------------- DATA LOADING ----------------
   async function loadWorkspaceData() {
     await Promise.all([loadHistory(), loadPrompts()]);
+    if (state.route === "dashboard") {
+      renderDashboard();
+    }
   }
 
   async function loadHistory() {
+    els.galleryGrid.setAttribute("aria-busy", "true");
     try {
-      const res = await fetch("/api/history", {
-        headers: authHeaders(),
-        credentials: "same-origin"
-      });
-      if (res.status === 401) {
-        clearSession();
-        return;
-      }
-      if (!res.ok) return;
-      const items = await res.json();
+      const res = await window.StudioShared.apiFetch("/api/history", { silentBusyToast: true });
+      if (res.unauthorized || !res.ok) return;
+      const items = res.data;
       state.history = Array.isArray(items) ? items : [];
       els.galleryBadge.textContent = String(state.history.length);
       renderGallery();
     } catch (_err) {
       // Quietly ignore transient errors
+    } finally {
+      els.galleryGrid.removeAttribute("aria-busy");
     }
   }
 
   async function loadPrompts() {
+    els.promptsList.setAttribute("aria-busy", "true");
     try {
-      const res = await fetch("/api/prompts", {
-        headers: authHeaders(),
-        credentials: "same-origin"
-      });
-      if (res.status === 401) {
-        clearSession();
-        return;
-      }
-      if (!res.ok) return;
-      const items = await res.json();
+      const res = await window.StudioShared.apiFetch("/api/prompts", { silentBusyToast: true });
+      if (res.unauthorized || !res.ok) return;
+      const items = res.data;
       state.prompts = Array.isArray(items) ? items.slice(0, 20) : [];
       renderPromptsSidebar();
     } catch (_err) {
       // Quietly ignore transient errors
+    } finally {
+      els.promptsList.removeAttribute("aria-busy");
     }
   }
 
@@ -784,185 +1041,201 @@
   }
 
   async function analyzeReferenceImage() {
+    const activeErrEl = state.route === "analyze" ? els.analyzeError : els.generateError;
     if (!state.referenceImageId || state.analyzingRef || state.generating || state.uploadingRef) return;
-    showNotice(els.generateError, "");
-    state.analyzingRef = true;
-    updateGenerateAvailability();
-
-    const startedAt = Date.now();
-    els.refHint.textContent = "Analyzing image with SmolVLM... (0s)";
-    const timer = setInterval(function () {
-      const sec = Math.floor((Date.now() - startedAt) / 1000);
-      els.refHint.textContent = "Analyzing image with SmolVLM... (" + sec + "s)";
-    }, 1000);
-
-    try {
-      const res = await fetch("/api/image-analysis/analyze", {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        credentials: "same-origin",
-        body: JSON.stringify({ image_id: state.referenceImageId })
-      });
-      if (res.status === 401) {
-        clearSession();
-        return;
-      }
-      const data = await res.json().catch(function () { return {}; });
-      if (!res.ok) {
-        showNotice(els.generateError, data.error || "Image analysis failed.");
-        els.refHint.textContent = "Analysis failed";
-        return;
-      }
-      state.referenceAnalysis = data.analysis || null;
-      renderAnalysisCard(state.referenceAnalysis, data.elapsed_seconds);
-      els.refHint.textContent = "Analysis ready · Click Enhance Prompt or Generate";
-    } catch (_err) {
-      showNotice(els.generateError, "Network error while analyzing reference image.");
-    } finally {
-      clearInterval(timer);
-      state.analyzingRef = false;
+    await window.StudioShared.withSubmitLock("analyze", async function () {
+      showNotice(els.generateError, "");
+      showNotice(els.analyzeError, "");
+      state.analyzingRef = true;
       updateGenerateAvailability();
-    }
+
+      const startedAt = Date.now();
+      els.refHint.textContent = "Analyzing image with SmolVLM... (0s)";
+      els.analyzePageTime.textContent = "Analyzing... (0s)";
+      const timer = setInterval(function () {
+        const sec = Math.floor((Date.now() - startedAt) / 1000);
+        els.refHint.textContent = "Analyzing image with SmolVLM... (" + sec + "s)";
+        els.analyzePageTime.textContent = "Analyzing... (" + sec + "s)";
+      }, 1000);
+
+      try {
+        const res = await window.StudioShared.apiFetch("/api/image-analysis/analyze", {
+          method: "POST",
+          body: JSON.stringify({ image_id: state.referenceImageId })
+        });
+        if (res.unauthorized) return;
+        if (!res.ok) {
+          showNotice(activeErrEl, res.error || "Image analysis failed.");
+          els.refHint.textContent = "Analysis failed";
+          els.analyzePageTime.textContent = "";
+          return;
+        }
+        state.referenceAnalysis = res.data.analysis || null;
+        state.referenceAnalysisElapsed = res.data.elapsed_seconds;
+        renderAnalysisCard(state.referenceAnalysis, res.data.elapsed_seconds);
+        els.refHint.textContent = "Analysis ready · Click Enhance Prompt or Generate";
+      } catch (_err) {
+        showNotice(activeErrEl, "Network error while analyzing reference image.");
+      } finally {
+        clearInterval(timer);
+        state.analyzingRef = false;
+        updateGenerateAvailability();
+      }
+    });
   }
 
   async function enhanceReferencePrompt() {
+    const isAnalyzeRoute = state.route === "analyze";
+    const activeErrEl = isAnalyzeRoute ? els.analyzeError : els.generateError;
     if (!state.referenceImageId || state.enhancingPrompt || state.generating || state.analyzingRef) return;
-    showNotice(els.generateError, "");
-    state.enhancingPrompt = true;
-    updateGenerateAvailability();
 
-    try {
-      const payload = {
-        original_prompt: els.promptInput.value,
-        image_id: state.referenceImageId
-      };
-      if (state.referenceAnalysis) {
-        payload.analysis = state.referenceAnalysis;
-      }
-      const res = await fetch("/api/image-analysis/enhance-prompt", {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        credentials: "same-origin",
-        body: JSON.stringify(payload)
-      });
-      if (res.status === 401) {
-        clearSession();
-        return;
-      }
-      const data = await res.json().catch(function () { return {}; });
-      if (!res.ok) {
-        showNotice(els.generateError, data.error || "Could not enhance prompt.");
-        return;
-      }
-      els.enhancedPromptInput.value = data.enhanced_prompt || "";
-    } catch (_err) {
-      showNotice(els.generateError, "Network error while enhancing prompt.");
-    } finally {
-      state.enhancingPrompt = false;
+    await window.StudioShared.withSubmitLock("enhance", async function () {
+      showNotice(els.generateError, "");
+      showNotice(els.analyzeError, "");
+      state.enhancingPrompt = true;
       updateGenerateAvailability();
-    }
+
+      try {
+        const originalText = isAnalyzeRoute ? els.analyzeOriginalPrompt.value : els.promptInput.value;
+        const payload = {
+          original_prompt: originalText,
+          image_id: state.referenceImageId
+        };
+        if (state.referenceAnalysis) {
+          payload.analysis = state.referenceAnalysis;
+        }
+        const res = await window.StudioShared.apiFetch("/api/image-analysis/enhance-prompt", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        });
+        if (res.unauthorized) return;
+        if (!res.ok) {
+          showNotice(activeErrEl, res.error || "Could not enhance prompt.");
+          return;
+        }
+        const enhanced = res.data.enhanced_prompt || "";
+        els.enhancedPromptInput.value = enhanced;
+        els.analyzeEnhancedPrompt.value = enhanced;
+      } catch (_err) {
+        showNotice(activeErrEl, "Network error while enhancing prompt.");
+      } finally {
+        state.enhancingPrompt = false;
+        updateGenerateAvailability();
+      }
+    });
   }
 
   async function submitGenerateWithReference() {
+    const isAnalyzeRoute = state.route === "analyze";
+    const activeErrEl = isAnalyzeRoute ? els.analyzeError : els.generateError;
     if (!state.serverReady || state.generating || !state.referenceImageId) return;
 
-    const originalPrompt = els.promptInput.value.trim();
-    const enhancedPrompt = els.enhancedPromptInput.value.trim();
+    const originalPrompt = (isAnalyzeRoute ? els.analyzeOriginalPrompt.value : els.promptInput.value).trim();
+    const enhancedPrompt = (isAnalyzeRoute ? els.analyzeEnhancedPrompt.value : els.enhancedPromptInput.value).trim();
     const finalPrompt = enhancedPrompt || originalPrompt;
     if (!finalPrompt) {
-      showNotice(els.generateError, "Write a prompt or click Enhance Prompt first.");
+      showNotice(activeErrEl, "Write a prompt or click Enhance Prompt first.");
       return;
     }
 
-    const strength = parseFloat(els.strengthSlider.value) || 0.55;
+    const strength = parseFloat(isAnalyzeRoute ? els.analyzeStrengthSlider.value : els.strengthSlider.value) || 0.55;
     const size = state.referenceSize || 512;
     const refPreviewSrc = state.referenceUrl;
 
-    showNotice(els.generateError, "");
-    state.generating = true;
-    els.emptyStage.hidden = true;
-    updateGenerateAvailability();
+    await window.StudioShared.withSubmitLock("generate", async function () {
+      showNotice(els.generateError, "");
+      showNotice(els.analyzeError, "");
+      state.generating = true;
+      els.emptyStage.hidden = true;
+      updateGenerateAvailability();
 
-    const pendingArticle = document.createElement("article");
-    pendingArticle.className = "feed-item";
+      const pendingArticle = document.createElement("article");
+      pendingArticle.className = "feed-item";
 
-    const promptBox = document.createElement("div");
-    promptBox.className = "feed-prompt-box";
-    if (refPreviewSrc) {
-      const refImg = document.createElement("img");
-      refImg.className = "feed-ref-thumb";
-      refImg.src = refPreviewSrc;
-      refImg.alt = "Reference image";
-      promptBox.appendChild(refImg);
-    }
-    const promptTxt = document.createElement("div");
-    promptTxt.textContent = originalPrompt || finalPrompt;
-    promptBox.appendChild(promptTxt);
-
-    const genBox = document.createElement("div");
-    genBox.className = "generating-box";
-    const spinner = document.createElement("div");
-    spinner.className = "spinner";
-    const statusText = document.createElement("span");
-    statusText.className = "muted";
-    let seconds = 0;
-    const baseMsg = "Generating with reference (" + size + "x" + size + ", strength " + strength.toFixed(2) + ")";
-    statusText.textContent = baseMsg + "... (0s)";
-    genBox.appendChild(spinner);
-    genBox.appendChild(statusText);
-
-    pendingArticle.appendChild(promptBox);
-    pendingArticle.appendChild(genBox);
-    els.createFeed.appendChild(pendingArticle);
-    els.createFeed.scrollTop = els.createFeed.scrollHeight;
-
-    state.genTimer = setInterval(function () {
-      seconds += 1;
-      statusText.textContent = baseMsg + "... (" + seconds + "s)";
-    }, 1000);
-
-    try {
-      const res = await fetch("/api/image-generation/generate-with-reference", {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        credentials: "same-origin",
-        body: JSON.stringify({
-          image_id: state.referenceImageId,
-          final_prompt: finalPrompt,
-          original_prompt: originalPrompt,
-          strength: strength,
-          width: size,
-          height: size
-        })
-      });
-      if (res.status === 401) {
-        clearSession();
-        return;
+      const promptBox = document.createElement("div");
+      promptBox.className = "feed-prompt-box";
+      if (refPreviewSrc) {
+        const refImg = document.createElement("img");
+        refImg.className = "feed-ref-thumb";
+        refImg.src = refPreviewSrc;
+        refImg.alt = "Reference image";
+        promptBox.appendChild(refImg);
       }
-      const data = await res.json().catch(function () { return {}; });
-      if (!res.ok) {
+      const promptTxt = document.createElement("div");
+      promptTxt.textContent = originalPrompt || finalPrompt;
+      promptBox.appendChild(promptTxt);
+
+      const genBox = document.createElement("div");
+      genBox.className = "generating-box";
+      const spinner = document.createElement("div");
+      spinner.className = "spinner";
+      const statusText = document.createElement("span");
+      statusText.className = "muted";
+      let seconds = 0;
+      const baseMsg = "Generating with reference (" + size + "x" + size + ", strength " + strength.toFixed(2) + ")";
+      statusText.textContent = baseMsg + "... (0s)";
+      els.analyzeGenStatus.textContent = statusText.textContent;
+      genBox.appendChild(spinner);
+      genBox.appendChild(statusText);
+
+      pendingArticle.appendChild(promptBox);
+      pendingArticle.appendChild(genBox);
+      els.createFeed.appendChild(pendingArticle);
+      els.createFeed.scrollTop = els.createFeed.scrollHeight;
+
+      state.genTimer = setInterval(function () {
+        seconds += 1;
+        const msg = baseMsg + "... (" + seconds + "s)";
+        statusText.textContent = msg;
+        els.analyzeGenStatus.textContent = msg;
+      }, 1000);
+
+      try {
+        const res = await window.StudioShared.apiFetch("/api/image-generation/generate-with-reference", {
+          method: "POST",
+          body: JSON.stringify({
+            image_id: state.referenceImageId,
+            final_prompt: finalPrompt,
+            original_prompt: originalPrompt,
+            strength: strength,
+            width: size,
+            height: size
+          })
+        });
+        if (res.unauthorized) return;
+        if (!res.ok) {
+          pendingArticle.remove();
+          if (!els.createFeed.querySelector(".feed-item")) {
+            els.emptyStage.hidden = false;
+          }
+          els.analyzeGenStatus.textContent = "";
+          showNotice(activeErrEl, res.error || "Reference image generation failed.");
+          return;
+        }
+        const data = res.data;
+        pendingArticle.remove();
+        appendFeedItem(data, refPreviewSrc);
+        els.analyzeResultImg.src = "/outputs/" + encodeURIComponent(data.file);
+        els.analyzeResultDownload.href = "/outputs/" + encodeURIComponent(data.file) + "?download=1";
+        els.analyzeResultDownload.download = data.file;
+        els.analyzeResultBox.hidden = false;
+        els.analyzeGenStatus.textContent = "Generated (" + data.width + "x" + data.height + ")";
+        window.StudioShared.showToast("Reference image generated.");
+        await loadWorkspaceData();
+      } catch (_err) {
         pendingArticle.remove();
         if (!els.createFeed.querySelector(".feed-item")) {
           els.emptyStage.hidden = false;
         }
-        showNotice(els.generateError, data.error || "Reference image generation failed.");
-        return;
+        els.analyzeGenStatus.textContent = "";
+        showNotice(activeErrEl, "Network error while generating image with reference.");
+      } finally {
+        clearInterval(state.genTimer);
+        state.genTimer = null;
+        state.generating = false;
+        updateGenerateAvailability();
       }
-      pendingArticle.remove();
-      appendFeedItem(data, refPreviewSrc);
-      await loadWorkspaceData();
-    } catch (_err) {
-      pendingArticle.remove();
-      if (!els.createFeed.querySelector(".feed-item")) {
-        els.emptyStage.hidden = false;
-      }
-      showNotice(els.generateError, "Network error while generating image with reference.");
-    } finally {
-      clearInterval(state.genTimer);
-      state.genTimer = null;
-      state.generating = false;
-      updateGenerateAvailability();
-    }
+    });
   }
 
   async function submitGenerate(e) {
@@ -980,87 +1253,82 @@
       return;
     }
 
-    showNotice(els.generateError, "");
-    state.generating = true;
-    els.emptyStage.hidden = true;
-    els.promptInput.value = "";
-    autoResizeTextarea();
-    updateGenerateAvailability();
+    await window.StudioShared.withSubmitLock("generate", async function () {
+      showNotice(els.generateError, "");
+      state.generating = true;
+      els.emptyStage.hidden = true;
+      els.promptInput.value = "";
+      autoResizeTextarea();
+      updateGenerateAvailability();
 
-    const pendingArticle = document.createElement("article");
-    pendingArticle.className = "feed-item";
+      const pendingArticle = document.createElement("article");
+      pendingArticle.className = "feed-item";
 
-    const promptBox = document.createElement("div");
-    promptBox.className = "feed-prompt-box";
-    const promptTxt = document.createElement("div");
-    promptTxt.textContent = prompt;
-    promptBox.appendChild(promptTxt);
+      const promptBox = document.createElement("div");
+      promptBox.className = "feed-prompt-box";
+      const promptTxt = document.createElement("div");
+      promptTxt.textContent = prompt;
+      promptBox.appendChild(promptTxt);
 
-    const genBox = document.createElement("div");
-    genBox.className = "generating-box";
+      const genBox = document.createElement("div");
+      genBox.className = "generating-box";
 
-    const spinner = document.createElement("div");
-    spinner.className = "spinner";
+      const spinner = document.createElement("div");
+      spinner.className = "spinner";
 
-    const statusText = document.createElement("span");
-    statusText.className = "muted";
-    let seconds = 0;
-    const baseMsg = "Generating image";
-    statusText.textContent = baseMsg + "... (0s)";
+      const statusText = document.createElement("span");
+      statusText.className = "muted";
+      let seconds = 0;
+      const baseMsg = "Generating image";
+      statusText.textContent = baseMsg + "... (0s)";
 
-    genBox.appendChild(spinner);
-    genBox.appendChild(statusText);
-    pendingArticle.appendChild(promptBox);
-    pendingArticle.appendChild(genBox);
-    els.createFeed.appendChild(pendingArticle);
-    els.createFeed.scrollTop = els.createFeed.scrollHeight;
+      genBox.appendChild(spinner);
+      genBox.appendChild(statusText);
+      pendingArticle.appendChild(promptBox);
+      pendingArticle.appendChild(genBox);
+      els.createFeed.appendChild(pendingArticle);
+      els.createFeed.scrollTop = els.createFeed.scrollHeight;
 
-    state.genTimer = setInterval(function () {
-      seconds += 1;
-      statusText.textContent = baseMsg + "... (" + seconds + "s)";
-    }, 1000);
+      state.genTimer = setInterval(function () {
+        seconds += 1;
+        statusText.textContent = baseMsg + "... (" + seconds + "s)";
+      }, 1000);
 
-    try {
-      const res = await fetch("/api/generate", {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        credentials: "same-origin",
-        body: JSON.stringify({ prompt: prompt })
-      });
+      try {
+        const res = await window.StudioShared.apiFetch("/api/generate", {
+          method: "POST",
+          body: JSON.stringify({ prompt: prompt })
+        });
+        if (res.unauthorized) return;
+        if (!res.ok) {
+          pendingArticle.remove();
+          if (!els.createFeed.querySelector(".feed-item")) {
+            els.emptyStage.hidden = false;
+          }
+          els.promptInput.value = prompt;
+          autoResizeTextarea();
+          showNotice(els.generateError, res.error || "Image generation failed.");
+          return;
+        }
 
-      if (res.status === 401) {
-        clearSession();
-        return;
-      }
-      const data = await res.json().catch(function () { return {}; });
-      if (!res.ok) {
+        pendingArticle.remove();
+        appendFeedItem(res.data, "");
+        await loadWorkspaceData();
+      } catch (_err) {
         pendingArticle.remove();
         if (!els.createFeed.querySelector(".feed-item")) {
           els.emptyStage.hidden = false;
         }
         els.promptInput.value = prompt;
         autoResizeTextarea();
-        showNotice(els.generateError, data.error || "Image generation failed.");
-        return;
+        showNotice(els.generateError, "Network error while generating image.");
+      } finally {
+        clearInterval(state.genTimer);
+        state.genTimer = null;
+        state.generating = false;
+        updateGenerateAvailability();
       }
-
-      pendingArticle.remove();
-      appendFeedItem(data, "");
-      await loadWorkspaceData();
-    } catch (_err) {
-      pendingArticle.remove();
-      if (!els.createFeed.querySelector(".feed-item")) {
-        els.emptyStage.hidden = false;
-      }
-      els.promptInput.value = prompt;
-      autoResizeTextarea();
-      showNotice(els.generateError, "Network error while generating image.");
-    } finally {
-      clearInterval(state.genTimer);
-      state.genTimer = null;
-      state.generating = false;
-      updateGenerateAvailability();
-    }
+    });
   }
 
   // ---------------- GALLERY PAGE ----------------
@@ -1148,24 +1416,19 @@
   async function deleteImageByFile(filename) {
     showNotice(els.galleryError, "");
     try {
-      const res = await fetch("/api/image/" + encodeURIComponent(filename), {
-        method: "DELETE",
-        headers: authHeaders(),
-        credentials: "same-origin"
+      const res = await window.StudioShared.apiFetch("/api/image/" + encodeURIComponent(filename), {
+        method: "DELETE"
       });
-      if (res.status === 401) {
-        clearSession();
-        return false;
-      }
+      if (res.unauthorized) return false;
       if (!res.ok) {
-        const data = await res.json().catch(function () { return {}; });
-        showNotice(els.galleryError, data.error || "Failed to delete image.");
+        showNotice(els.galleryError, res.error || "Failed to delete image.");
         return false;
       }
       await loadWorkspaceData();
       if (state.modalItem && state.modalItem.file === filename) {
         closeModal();
       }
+      window.StudioShared.showToast("Image deleted.");
       return true;
     } catch (_err) {
       showNotice(els.galleryError, "Network error while deleting image.");
@@ -1175,6 +1438,7 @@
 
   // ---------------- MODAL ----------------
   function openModal(item) {
+    state.lastFocusedEl = document.activeElement;
     state.modalItem = item;
     state.modalDeleteConfirm = false;
     els.modalDeleteBtn.textContent = "Delete";
@@ -1187,13 +1451,19 @@
     els.modalDownloadBtn.href = "/outputs/" + encodeURIComponent(item.file) + "?download=1";
     els.modalDownloadBtn.download = item.file;
     els.imageModal.hidden = false;
+    els.modalClose.focus();
   }
 
   function closeModal() {
+    const restoreTarget = state.lastFocusedEl;
     els.imageModal.hidden = true;
     state.modalItem = null;
     state.modalDeleteConfirm = false;
+    state.lastFocusedEl = null;
     els.modalImage.src = "";
+    if (restoreTarget && typeof restoreTarget.focus === "function" && document.contains(restoreTarget)) {
+      restoreTarget.focus();
+    }
   }
 
   // ---------------- EVENTS ----------------
@@ -1211,9 +1481,83 @@
     els.sidebarClose.addEventListener("click", closeMobileSidebar);
     els.sidebarBackdrop.addEventListener("click", closeMobileSidebar);
 
+    els.navDashboard.addEventListener("click", function () {
+      setRoute("dashboard");
+    });
     els.navCreate.addEventListener("click", startNewGeneration);
+    els.navAnalyze.addEventListener("click", function () {
+      setRoute("analyze");
+    });
     els.navGallery.addEventListener("click", function () {
       setRoute("gallery");
+    });
+
+    els.dashRefreshBtn.addEventListener("click", loadSystemOverview);
+    els.dashOpenCreateBtn.addEventListener("click", function () { setRoute("create"); });
+    els.dashOpenAnalyzeBtn.addEventListener("click", function () { setRoute("analyze"); });
+    els.dashOpenGalleryBtn.addEventListener("click", function () { setRoute("gallery"); });
+
+    els.analyzeDropzone.addEventListener("click", function () {
+      els.analyzeFileInput.click();
+    });
+    els.analyzeDropzone.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        els.analyzeFileInput.click();
+      }
+    });
+    els.analyzeDropzone.addEventListener("dragover", function (e) {
+      e.preventDefault();
+      els.analyzeDropzone.classList.add("drag-over");
+    });
+    els.analyzeDropzone.addEventListener("dragleave", function () {
+      els.analyzeDropzone.classList.remove("drag-over");
+    });
+    els.analyzeDropzone.addEventListener("drop", function (e) {
+      e.preventDefault();
+      els.analyzeDropzone.classList.remove("drag-over");
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) {
+        setReferenceImage(file);
+      }
+    });
+    els.analyzeFileInput.addEventListener("change", function () {
+      if (els.analyzeFileInput.files && els.analyzeFileInput.files[0]) {
+        setReferenceImage(els.analyzeFileInput.files[0]);
+      }
+    });
+    els.analyzePageBtn.addEventListener("click", analyzeReferenceImage);
+    els.analyzeReplaceBtn.addEventListener("click", function () {
+      els.analyzeFileInput.click();
+    });
+    els.analyzeRemoveBtn.addEventListener("click", function () {
+      clearReferenceImage(true);
+    });
+    els.analyzeEnhanceBtn.addEventListener("click", enhanceReferencePrompt);
+    els.analyzeGenerateBtn.addEventListener("click", submitGenerateWithReference);
+    els.analyzeViewGalleryBtn.addEventListener("click", function () { setRoute("gallery"); });
+    els.analyzeOpenCreateBtn.addEventListener("click", function () {
+      els.promptInput.value = els.analyzeOriginalPrompt.value;
+      els.enhancedPromptInput.value = els.analyzeEnhancedPrompt.value;
+      els.strengthSlider.value = els.analyzeStrengthSlider.value;
+      els.strengthValue.textContent = els.analyzeStrengthValue.textContent;
+      autoResizeTextarea();
+      setRoute("create");
+      updateGenerateAvailability();
+    });
+    els.analyzeOriginalPrompt.addEventListener("input", function () {
+      els.promptInput.value = els.analyzeOriginalPrompt.value;
+      updateGenerateAvailability();
+    });
+    els.analyzeEnhancedPrompt.addEventListener("input", function () {
+      els.enhancedPromptInput.value = els.analyzeEnhancedPrompt.value;
+      updateGenerateAvailability();
+    });
+    els.analyzeStrengthSlider.addEventListener("input", function () {
+      const val = parseFloat(els.analyzeStrengthSlider.value) || 0.55;
+      els.analyzeStrengthValue.textContent = val.toFixed(2);
+      els.strengthSlider.value = els.analyzeStrengthSlider.value;
+      els.strengthValue.textContent = val.toFixed(2);
     });
 
     els.starterPrompts.addEventListener("click", function (e) {
@@ -1226,6 +1570,7 @@
     });
 
     els.promptInput.addEventListener("input", function () {
+      els.analyzeOriginalPrompt.value = els.promptInput.value;
       autoResizeTextarea();
       updateGenerateAvailability();
     });
@@ -1251,20 +1596,30 @@
     els.enhancePromptBtn.addEventListener("click", enhanceReferencePrompt);
     els.refGenerateBtn.addEventListener("click", submitGenerateWithReference);
 
-    els.enhancedPromptInput.addEventListener("input", updateGenerateAvailability);
+    els.enhancedPromptInput.addEventListener("input", function () {
+      els.analyzeEnhancedPrompt.value = els.enhancedPromptInput.value;
+      updateGenerateAvailability();
+    });
 
     els.strengthSlider.addEventListener("input", function () {
       const val = parseFloat(els.strengthSlider.value) || 0.55;
       els.strengthValue.textContent = val.toFixed(2);
+      els.analyzeStrengthSlider.value = els.strengthSlider.value;
+      els.analyzeStrengthValue.textContent = val.toFixed(2);
     });
 
-    document.querySelectorAll(".ref-size-pill").forEach(function (pill) {
+    function syncSizePills(size) {
+      state.referenceSize = size;
+      document.querySelectorAll(".ref-size-pill, .analyze-size-pill").forEach(function (other) {
+        const active = (parseInt(other.dataset.size, 10) || 512) === size;
+        other.classList.toggle("active", active);
+        other.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+
+    document.querySelectorAll(".ref-size-pill, .analyze-size-pill").forEach(function (pill) {
       pill.addEventListener("click", function () {
-        const size = parseInt(pill.dataset.size, 10) || 512;
-        state.referenceSize = size;
-        document.querySelectorAll(".ref-size-pill").forEach(function (other) {
-          other.classList.toggle("active", other === pill);
-        });
+        syncSizePills(parseInt(pill.dataset.size, 10) || 512);
       });
     });
 
@@ -1369,6 +1724,18 @@
           closeModal();
         } else {
           closeMobileSidebar();
+        }
+      } else if (e.key === "Tab" && !els.imageModal.hidden) {
+        const focusable = Array.from(els.imageModal.querySelectorAll("button:not([disabled]), a[href]"));
+        if (!focusable.length) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
         }
       }
     });
