@@ -17,8 +17,10 @@ import model_loader
 from generator import delete_image, generate_image, read_history, read_prompts, user_owns_file
 from routes.image_analysis import image_analysis_bp
 from routes.image_generation import image_generation_bp
-from services.inference_lock import JobBusyError
+from services import image_analyzer
+from services.inference_lock import INFERENCE_LOCK, JobBusyError
 from services.upload_store import cleanup_stale_uploads
+from utils.device import get_device_and_dtype, get_vram_gb
 from vision_prompt import extract_embedded_image
 
 logging.basicConfig(
@@ -161,13 +163,34 @@ def logout():
 @app.get("/api/me")
 @auth.login_required
 def me():
-    return jsonify({"username": g.current_user})
+    if "csrf_token" not in session:
+        session["csrf_token"] = secrets.token_urlsafe(24)
+    return jsonify({"username": g.current_user, "csrf_token": session["csrf_token"]})
 
 
 @app.get("/api/status")
 @auth.login_required
 def status():
     return jsonify(model_loader.get_state())
+
+
+@app.get("/api/system/overview")
+@auth.login_required
+def system_overview():
+    """Read-only system and module availability snapshot; never triggers model loading."""
+    device, _, dtype_name = get_device_and_dtype()
+    return jsonify({
+        "db_backend": db.backend_name(),
+        "generation": model_loader.get_state(),
+        "analysis": {
+            "model": config.SMOLVLM_MODEL_ID,
+            "loaded": image_analyzer.is_loaded(),
+            "device": device,
+            "dtype": dtype_name,
+        },
+        "lock_busy": INFERENCE_LOCK.locked(),
+        "vram_gb": get_vram_gb(),
+    })
 
 
 def _decode_uploaded_image(file_storage):
