@@ -95,6 +95,10 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert "toggle-password-btn" in html
     assert "media-photo-btn" in html
     assert "media-video-btn" in html
+    assert 'id="media-photo-btn" data-media="photo" aria-pressed="true"' in html
+    assert "clear-prompt-btn" in html
+    assert "analyzer-status-bar" in html
+    assert "analyzer-load-btn" in html
     assert "queue-strip" in html
     assert "nav-admin" in html
     assert "nav-help" in html
@@ -109,8 +113,16 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert "analyzer-file-input" in html
     assert "analyzer-send-btn" in html
     assert "sidebar-toggle-btn" in html
+    assert "rag-dropzone" in html
+    assert "help-quick-btns" in html
+    assert "rag-doc-title" not in html
+    assert "rag-doc-content" not in html
+    assert "analyzer-empty-upload-btn" not in html
+    assert "analyzer-paste-btn" not in html
     assert "google-login-btn" in html
     assert "/auth/google" in html
+    assert "status-pill" not in html
+    assert "modal-copy-btn" in html
 
     health = client.get("/health")
     assert health.status_code == 200
@@ -127,8 +139,14 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     js_text = js_res.get_data(as_text=True)
     assert "autoResizeTextarea" in js_text
     assert "copyPromptText" in js_text
-    assert "pastePromptToCreate" in js_text
+    assert "buildPromptBar" in js_text
     assert "submitAnalyzer" in js_text
+    assert "downloadMediaFile" in js_text
+    assert "deleteJobById" in js_text
+    assert "createEyeSvg" in js_text
+    assert "ai-loader-stage" in js_text
+    assert "feed-media-badge" in js_text
+    assert "feed-media-badge" in css
 
     logo_res = client.get("/static/logo.png")
     assert logo_res.status_code == 200
@@ -854,9 +872,20 @@ def test_16_admin_rag_dashboard_user_permissions_and_grounded_help(client):
     assert ungrounded["grounded"] is False
     assert ungrounded["sources"] == []
 
-    # 4. Admin deletes doc -> Help Agent no longer answers from deleted doc
+    # 4. Admin verifies file upload without explicit title and deletes docs -> Help Agent no longer answers from deleted doc
     client.post("/api/logout")
     client.post("/api/login", json={"username": "admin", "password": "admin1234"})
+
+    auto_res = client.post(
+        "/api/admin/rag/documents",
+        data={"file": (BytesIO(b"Prompt lengths support up to 4000 characters."), "prompt_rules.txt")},
+        content_type="multipart/form-data",
+    )
+    assert auto_res.status_code == 201
+    assert auto_res.get_json()["title"] == "prompt_rules"
+    auto_id = auto_res.get_json()["doc_id"]
+    assert client.delete(f"/api/admin/rag/documents/{auto_id}").status_code == 200
+
     assert client.delete(f"/api/admin/rag/documents/{doc_id}").status_code == 200
     assert client.get("/api/admin/rag/documents").get_json()["total_documents"] == 0
 
@@ -937,6 +966,30 @@ def test_18_multi_photo_analyzer_page_and_api(client):
     assert "cinematic product shot" in payload["combined_prompt"]
     assert "Photo 1" in payload["combined_prompt"]
     assert "Photo 2" in payload["combined_prompt"]
+
+
+def test_19_delete_job_and_analyzer_status(client):
+    assert client.get("/api/analyzer/status").status_code == 401
+    assert client.post("/api/analyzer/load").status_code == 401
+
+    client.post("/api/register", json={"username": "jobdel", "password": "pass123"})
+
+    st = client.get("/api/analyzer/status")
+    assert st.status_code == 200
+    assert st.get_json()["status"] == "mock"
+
+    load_res = client.post("/api/analyzer/load")
+    assert load_res.status_code == 200
+    assert load_res.get_json()["mock_mode"] is True
+
+    j_res = client.post("/api/jobs", json={"prompt": "delete me", "media_type": "photo"})
+    assert j_res.status_code == 202
+    jid = j_res.get_json()["id"]
+
+    del_res = client.delete(f"/api/jobs/{jid}")
+    assert del_res.status_code == 200
+    assert del_res.get_json()["ok"] is True
+    assert client.delete(f"/api/jobs/{jid}").status_code == 404
 
 
 

@@ -403,6 +403,22 @@ def stop_job(job_id: str, username: str) -> dict | None:
         return _serialize_job(job, 0)
 
 
+def delete_job(job_id: str, username: str) -> bool:
+    """Stop (if active) and remove a job record owned by username."""
+    user_key = username.strip().lower()
+    with _queue_cond:
+        job = _jobs.get(job_id)
+        if not job or job["user_key"] != user_key:
+            return False
+        job["cancel_event"].set()
+        try:
+            _job_order.remove(job_id)
+        except ValueError:
+            pass
+        _jobs.pop(job_id, None)
+        return True
+
+
 def read_history(username: str | None = None, limit: int = 100) -> list[dict]:
     """Return stored gallery photos & recorded videos newest-first."""
     user_key = username.strip().lower() if username is not None else None

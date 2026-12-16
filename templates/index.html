@@ -212,10 +212,6 @@
             </svg>
             <span class="theme-label">White theme</span>
           </button>
-          <div class="status-pill" id="status-pill" role="status">
-            <span class="status-dot" id="status-dot"></span>
-            <span id="status-text">Checking model...</span>
-          </div>
         </div>
       </header>
 
@@ -230,13 +226,13 @@
             <img class="studio-logo studio-logo-xl empty-logo" src="{{ url_for('static', filename='logo.png') }}" alt="HK DigiVerse AI Studio logo">
             <h2>HK DigiVerse AI Studio</h2>
             <p class="muted empty-desc">
-              Create AI Photos &amp; Videos. Select <strong>Photo</strong> or <strong>Video</strong> below, write your prompt, or attach a reference photo.
+              Create AI Photos &amp; Videos. <strong>Photo</strong> is selected by default — write your prompt or attach a reference photo.
             </p>
           </div>
         </div>
 
         <div class="composer-wrap">
-          <!-- Run Queue Strip (Active & Queued Jobs with Stop / Edit) -->
+          <!-- Run Queue Strip (shown when multiple jobs are queued) -->
           <div class="queue-strip" id="queue-strip" hidden>
             <div class="queue-strip-header">
               <span class="queue-title" id="queue-title">Run Queue</span>
@@ -263,9 +259,9 @@
             </div>
 
             <div class="composer-top-controls">
-              <span class="mode-prompt-label" id="mode-prompt-label">Output type:</span>
+              <span class="mode-prompt-label" id="mode-prompt-label">Mode</span>
               <div class="media-toggle" id="media-toggle" role="group" aria-label="Select Photo or Video">
-                <button type="button" class="media-btn" id="media-photo-btn" data-media="photo" aria-pressed="false">Photo</button>
+                <button type="button" class="media-btn active" id="media-photo-btn" data-media="photo" aria-pressed="true">Photo</button>
                 <button type="button" class="media-btn" id="media-video-btn" data-media="video" aria-pressed="false">Video</button>
               </div>
             </div>
@@ -287,8 +283,20 @@
               <textarea
                 id="prompt-input"
                 rows="1"
-                placeholder="Choose Photo or Video above, then describe it..."
+                placeholder="Describe the photo you want to create..."
               ></textarea>
+              <button
+                type="button"
+                class="clear-prompt-btn"
+                id="clear-prompt-btn"
+                title="Delete prompt text"
+                aria-label="Delete prompt text"
+                hidden
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M18 6L6 18M6 6l12 12"/>
+                </svg>
+              </button>
               <button type="submit" class="send-btn" id="generate-btn" aria-label="Generate" disabled>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                   <path d="M12 19V5M5 12l7-7 7 7"/>
@@ -301,6 +309,15 @@
 
       <!-- PAGE 1B: IMAGE ANALYZER (PHOTOS -> PROMPT BAR WITH COPY) -->
       <main id="page-analyzer" class="page page-analyzer" hidden>
+        <div class="analyzer-status-wrap">
+          <div class="analyzer-status-bar" id="analyzer-status-bar">
+            <div class="analyzer-status-left">
+              <span class="status-dot" id="analyzer-status-dot"></span>
+              <span class="analyzer-status-text" id="analyzer-status-text">Checking image analyzer model...</span>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" id="analyzer-load-btn" hidden>Load Vision Model</button>
+          </div>
+        </div>
         <div class="analyzer-scroll" id="analyzer-feed" aria-live="polite">
           <div class="empty-stage analyzer-empty" id="analyzer-empty">
             <img class="studio-logo studio-logo-xl empty-logo" src="{{ url_for('static', filename='logo.png') }}" alt="HK DigiVerse AI Studio logo">
@@ -480,20 +497,29 @@
     </div>
   </div>
 
-  <!-- MEDIA LIGHTBOX MODAL (PHOTO & VIDEO PREVIEW / DOWNLOAD / DELETE) -->
-  <div class="modal-backdrop" id="image-modal" role="dialog" aria-modal="true" aria-labelledby="modal-prompt" hidden>
+  <!-- MEDIA LIGHTBOX MODAL (PHOTO & VIDEO PREVIEW / PROMPT COPY / DOWNLOAD / DELETE) -->
+  <div class="modal-backdrop" id="image-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden>
     <div class="modal-dialog">
       <div class="modal-top">
-        <p class="modal-prompt" id="modal-prompt"></p>
-        <button type="button" class="icon-btn" id="modal-close" aria-label="Close preview">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <span class="modal-title" id="modal-title">Photo Preview</span>
+        <button type="button" class="btn btn-outline btn-sm modal-close-btn" id="modal-close" aria-label="Close preview" title="Minimize / Close">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <path d="M18 6L6 18M6 6l12 12"/>
           </svg>
+          <span>Close</span>
         </button>
       </div>
       <div class="modal-image-wrap">
         <img id="modal-image" src="" alt="" hidden>
         <video id="modal-video" controls loop autoplay muted playsinline hidden></video>
+        <p class="muted modal-no-media" id="modal-no-media" hidden>No stored image preview for this prompt.</p>
+      </div>
+      <div class="modal-prompt-section">
+        <div class="modal-prompt-header">
+          <span class="modal-prompt-label">Prompt</span>
+          <button type="button" class="btn btn-outline btn-sm" id="modal-copy-btn">Copy prompt</button>
+        </div>
+        <p class="modal-prompt" id="modal-prompt"></p>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-outline" id="modal-ref-btn">Use as reference</button>

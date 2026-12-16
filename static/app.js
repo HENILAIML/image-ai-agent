@@ -15,7 +15,7 @@
     jobPollTimer: null,
     jobs: [],
     completedJobIds: new Set(),
-    mediaType: "",           // "" | "photo" | "video" (must be chosen before generating)
+    mediaType: "photo",      // "photo" | "video" (defaults to photo)
     galleryFilter: "all",    // "all" | "photo" | "video"
     theme: localStorage.getItem("studio_theme") === "white" ? "white" : "black",
     history: [],
@@ -70,8 +70,6 @@
     pageHeading: document.getElementById("page-heading"),
     themeToggleBtn: document.getElementById("theme-toggle-btn"),
     authThemeBtn: document.getElementById("auth-theme-btn"),
-    statusPill: document.getElementById("status-pill"),
-    statusText: document.getElementById("status-text"),
 
     pageCreate: document.getElementById("page-create"),
     pageAnalyzer: document.getElementById("page-analyzer"),
@@ -81,6 +79,9 @@
 
     analyzerFeed: document.getElementById("analyzer-feed"),
     analyzerEmpty: document.getElementById("analyzer-empty"),
+    analyzerStatusBar: document.getElementById("analyzer-status-bar"),
+    analyzerStatusText: document.getElementById("analyzer-status-text"),
+    analyzerLoadBtn: document.getElementById("analyzer-load-btn"),
     analyzerError: document.getElementById("analyzer-error"),
     analyzerForm: document.getElementById("analyzer-form"),
     analyzerPreviewRow: document.getElementById("analyzer-preview-row"),
@@ -115,6 +116,7 @@
     mediaPhotoBtn: document.getElementById("media-photo-btn"),
     mediaVideoBtn: document.getElementById("media-video-btn"),
     promptInput: document.getElementById("prompt-input"),
+    clearPromptBtn: document.getElementById("clear-prompt-btn"),
     generateBtn: document.getElementById("generate-btn"),
 
     gallerySearch: document.getElementById("gallery-search"),
@@ -145,9 +147,12 @@
     adminDocsList: document.getElementById("admin-docs-list"),
 
     imageModal: document.getElementById("image-modal"),
+    modalTitle: document.getElementById("modal-title"),
     modalPrompt: document.getElementById("modal-prompt"),
+    modalCopyBtn: document.getElementById("modal-copy-btn"),
     modalImage: document.getElementById("modal-image"),
     modalVideo: document.getElementById("modal-video"),
+    modalNoMedia: document.getElementById("modal-no-media"),
     modalClose: document.getElementById("modal-close"),
     modalRefBtn: document.getElementById("modal-ref-btn"),
     modalReuseBtn: document.getElementById("modal-reuse-btn"),
@@ -199,7 +204,7 @@
     state.completedJobIds.clear();
     state.serverReady = false;
     clearReferenceImage();
-    setMediaType("");
+    setMediaType("photo");
     localStorage.removeItem("auth_token");
     stopStatusPolling();
     stopJobPolling();
@@ -208,20 +213,61 @@
   }
 
   function setMediaType(type) {
-    state.mediaType = type === "photo" || type === "video" ? type : "";
+    state.mediaType = type === "video" ? "video" : "photo";
     els.mediaPhotoBtn.classList.toggle("active", state.mediaType === "photo");
     els.mediaVideoBtn.classList.toggle("active", state.mediaType === "video");
     els.mediaPhotoBtn.setAttribute("aria-pressed", String(state.mediaType === "photo"));
     els.mediaVideoBtn.setAttribute("aria-pressed", String(state.mediaType === "video"));
     els.mediaToggle.classList.remove("attention");
-    if (state.mediaType === "photo") {
-      els.promptInput.placeholder = "Describe the photo you want to create...";
-    } else if (state.mediaType === "video") {
-      els.promptInput.placeholder = "Describe the video you want to create...";
-    } else {
-      els.promptInput.placeholder = "Choose Photo or Video above, then describe it...";
-    }
+    els.promptInput.placeholder = state.mediaType === "video"
+      ? "Describe the video you want to create..."
+      : "Describe the photo you want to create...";
     updateGenerateAvailability();
+  }
+
+  async function downloadMediaFile(filename, triggerEl) {
+    if (!filename) return;
+    const prevText = triggerEl ? triggerEl.textContent : "";
+    if (triggerEl) {
+      triggerEl.textContent = "Downloading...";
+      triggerEl.setAttribute("aria-disabled", "true");
+    }
+    try {
+      const url = "/outputs/" + encodeURIComponent(filename) + "?download=1";
+      const res = await fetch(url, {
+        headers: authHeaders(),
+        credentials: "same-origin"
+      });
+      if (res.status === 401) {
+        clearSession();
+        return;
+      }
+      if (!res.ok) {
+        const errData = await res.json().catch(function () { return {}; });
+        const msg = errData.error || "Could not download file.";
+        showNotice(state.route === "gallery" ? els.galleryError : els.generateError, msg);
+        return;
+      }
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = filename;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(function () {
+        URL.revokeObjectURL(objUrl);
+      }, 1500);
+    } catch (_err) {
+      showNotice(state.route === "gallery" ? els.galleryError : els.generateError, "Network error while downloading file.");
+    } finally {
+      if (triggerEl) {
+        triggerEl.textContent = prevText || "Download";
+        triggerEl.removeAttribute("aria-disabled");
+      }
+    }
   }
 
   function copyPromptText(text, btn, defaultLabel) {
@@ -451,6 +497,92 @@
     }
   }
 
+  function renderAnalyzerStatus(data) {
+    if (!els.analyzerStatusBar || !els.analyzerStatusText) return;
+    els.analyzerStatusBar.classList.remove("ready", "loading", "error");
+    const status = (data && data.status) || "idle";
+    const modelName = (data && data.model) || "BLIP";
+
+    if (status === "ready") {
+      els.analyzerStatusBar.classList.add("ready");
+      els.analyzerStatusText.textContent = "Vision model ready (" + modelName + ")";
+      if (els.analyzerLoadBtn) els.analyzerLoadBtn.hidden = true;
+    } else if (status === "loading") {
+      els.analyzerStatusBar.classList.add("loading");
+      els.analyzerStatusText.textContent = "Loading vision model (" + modelName + ")...";
+      if (els.analyzerLoadBtn) {
+        els.analyzerLoadBtn.hidden = false;
+        els.analyzerLoadBtn.disabled = true;
+      }
+    } else if (status === "error") {
+      els.analyzerStatusBar.classList.add("error");
+      els.analyzerStatusText.textContent = "Vision model failed to load — using pixel analysis" + (data.error ? " (" + data.error + ")" : "");
+      if (els.analyzerLoadBtn) {
+        els.analyzerLoadBtn.hidden = false;
+        els.analyzerLoadBtn.disabled = false;
+        els.analyzerLoadBtn.textContent = "Retry Load";
+      }
+    } else if (status === "mock") {
+      els.analyzerStatusBar.classList.add("ready");
+      els.analyzerStatusText.textContent = "Preview pixel analyzer active (mock mode)";
+      if (els.analyzerLoadBtn) els.analyzerLoadBtn.hidden = true;
+    } else if (status === "disabled") {
+      els.analyzerStatusText.textContent = "Pixel analyzer active (vision model disabled)";
+      if (els.analyzerLoadBtn) els.analyzerLoadBtn.hidden = true;
+    } else {
+      els.analyzerStatusText.textContent = "Vision model not loaded yet (" + modelName + ") — loads on analyze or click Load";
+      if (els.analyzerLoadBtn) {
+        els.analyzerLoadBtn.hidden = false;
+        els.analyzerLoadBtn.disabled = false;
+        els.analyzerLoadBtn.textContent = "Load Vision Model";
+      }
+    }
+  }
+
+  async function checkAnalyzerStatus() {
+    if (!state.loggedIn) return;
+    try {
+      const res = await fetch("/api/analyzer/status", {
+        headers: authHeaders(),
+        credentials: "same-origin"
+      });
+      if (res.status === 401) {
+        clearSession();
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json().catch(function () { return {}; });
+      renderAnalyzerStatus(data);
+    } catch (_err) {
+      // Ignore transient status error
+    }
+  }
+
+  async function loadAnalyzerModel() {
+    if (!els.analyzerLoadBtn) return;
+    renderAnalyzerStatus({ status: "loading", model: "vision captioner" });
+    showNotice(els.analyzerError, "");
+    try {
+      const res = await fetch("/api/analyzer/load", {
+        method: "POST",
+        headers: authHeaders(),
+        credentials: "same-origin"
+      });
+      if (res.status === 401) {
+        clearSession();
+        return;
+      }
+      const data = await res.json().catch(function () { return {}; });
+      renderAnalyzerStatus(data);
+      if (!res.ok && data.error) {
+        showNotice(els.analyzerError, "Could not load vision model: " + data.error);
+      }
+    } catch (_err) {
+      showNotice(els.analyzerError, "Network error while loading vision model.");
+      checkAnalyzerStatus();
+    }
+  }
+
   function buildPromptBar(initialText, rows) {
     const bar = document.createElement("div");
     bar.className = "analyzer-prompt-bar";
@@ -459,6 +591,15 @@
     promptBox.className = "analyzer-prompt-text";
     promptBox.rows = rows || 2;
     promptBox.value = initialText || "";
+
+    const useBtn = document.createElement("button");
+    useBtn.type = "button";
+    useBtn.className = "btn btn-outline btn-sm analyzer-copy-btn";
+    useBtn.textContent = "Use in Photo";
+    useBtn.addEventListener("click", function () {
+      setMediaType("photo");
+      pastePromptToCreate(promptBox.value);
+    });
 
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
@@ -469,6 +610,7 @@
     });
 
     bar.appendChild(promptBox);
+    bar.appendChild(useBtn);
     bar.appendChild(copyBtn);
     return bar;
   }
@@ -489,6 +631,12 @@
       ? "Analyzed Photo Prompt"
       : "Analyzed " + results.length + " Photos";
     header.appendChild(title);
+    const modeLabel = document.createElement("span");
+    modeLabel.className = "muted";
+    modeLabel.textContent = data.caption_loaded
+      ? "Vision model"
+      : (data.model_error ? "Pixel fallback (model load failed)" : "Pixel analysis");
+    header.appendChild(modeLabel);
     if (note) {
       const noteBadge = document.createElement("span");
       noteBadge.className = "muted";
@@ -586,6 +734,7 @@
       }
 
       appendAnalyzerCard(stagedSnapshot, data, note);
+      checkAnalyzerStatus();
       // Keep previewUrls alive on the rendered cards; just reset staged input list.
       clearAnalyzerFiles(false);
       els.analyzerNoteInput.value = "";
@@ -783,6 +932,7 @@
       renderGallery();
     } else if (route === "analyzer") {
       updateAnalyzerAvailability();
+      checkAnalyzerStatus();
     } else if (route === "admin" && state.role === "admin") {
       loadAdminDocs();
     } else if (route === "help") {
@@ -797,8 +947,10 @@
     setRoute("create");
     resetCreateFeed();
     clearReferenceImage();
+    setMediaType("photo");
     els.promptInput.value = "";
     autoResizeTextarea();
+    updateGenerateAvailability();
     showNotice(els.generateError, "");
     els.promptInput.focus();
     closeMobileSidebar();
@@ -806,8 +958,12 @@
 
   // ---------------- MODEL STATUS & PREFLIGHT ----------------
   function updateGenerateAvailability() {
-    const hasText = Boolean(els.promptInput.value.trim());
+    const rawVal = els.promptInput.value;
+    const hasText = Boolean(rawVal.trim());
     const hasImage = Boolean(state.referenceFile);
+    if (els.clearPromptBtn) {
+      els.clearPromptBtn.hidden = !rawVal.length;
+    }
     if (hasImage && state.analyzedPrompt) {
       els.refHint.textContent = els.promptInput.value.trim() === state.analyzedPrompt
         ? "Analyzed prompt inserted — edit or generate"
@@ -821,7 +977,6 @@
         ? "Analyzing image (will combine with your prompt)..."
         : "Analyzing image into prompt...";
     }
-    // Let user click Generate even when mediaType isn't selected yet so we can guide them cleanly
     els.generateBtn.disabled = (!hasText && !hasImage);
   }
 
@@ -836,26 +991,18 @@
         return;
       }
       const data = await res.json();
-      els.statusPill.classList.remove("ready", "loading", "error");
 
       state.canRunFlux = data.can_run_flux !== false;
       state.preflightError = data.preflight_error || "";
 
       if (data.status === "ready") {
         state.serverReady = true;
-        els.statusPill.classList.add("ready");
-        const ramInfo = data.total_ram_gb ? " · " + data.avail_ram_gb + "/" + data.total_ram_gb + " GB RAM" : "";
-        els.statusText.textContent = (data.mock_mode ? "Preview ready" : "Model ready") + ramInfo;
         stopStatusPolling();
       } else if (data.status === "error") {
         state.serverReady = false;
-        els.statusPill.classList.add("error");
-        els.statusText.textContent = data.message || "Model unavailable";
         stopStatusPolling();
       } else {
         state.serverReady = false;
-        els.statusPill.classList.add("loading");
-        els.statusText.textContent = data.message || "Loading model...";
       }
 
       // Show pre-generation RAM/CPU warning immediately if PC cannot run FLUX
@@ -869,9 +1016,6 @@
       }
     } catch (_err) {
       state.serverReady = false;
-      els.statusPill.classList.remove("ready", "loading");
-      els.statusPill.classList.add("error");
-      els.statusText.textContent = "Server unreachable";
     }
     updateGenerateAvailability();
   }
@@ -933,6 +1077,26 @@
     }
   }
 
+  function createEyeSvg() {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("width", "14");
+    svg.setAttribute("height", "14");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z");
+    const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    circle.setAttribute("cx", "12");
+    circle.setAttribute("cy", "12");
+    circle.setAttribute("r", "3");
+    svg.appendChild(path);
+    svg.appendChild(circle);
+    return svg;
+  }
+
   function renderPromptsSidebar() {
     const total = state.prompts.length;
     els.promptsCount.textContent = total + " / 20";
@@ -946,6 +1110,10 @@
 
     els.promptsEmpty.hidden = true;
     state.prompts.forEach(function (entry) {
+      const row = document.createElement("div");
+      row.className = "prompt-row";
+      row.setAttribute("role", "listitem");
+
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "prompt-item";
@@ -964,7 +1132,21 @@
       btn.addEventListener("click", function () {
         openPromptFromHistory(entry);
       });
-      els.promptsList.appendChild(btn);
+
+      const eyeBtn = document.createElement("button");
+      eyeBtn.type = "button";
+      eyeBtn.className = "prompt-eye-btn";
+      eyeBtn.title = "View image & prompt";
+      eyeBtn.setAttribute("aria-label", "View image and prompt");
+      eyeBtn.appendChild(createEyeSvg());
+      eyeBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        openModal(entry);
+      });
+
+      row.appendChild(btn);
+      row.appendChild(eyeBtn);
+      els.promptsList.appendChild(row);
     });
   }
 
@@ -1016,48 +1198,95 @@
     els.emptyStage.hidden = false;
   }
 
-  function appendFeedItem(item, refThumbDataUrl) {
-    els.emptyStage.hidden = true;
+  function buildCardHeader(mediaLabel, promptText, refThumbDataUrl, organizedText) {
+    const head = document.createElement("div");
+    head.className = "feed-card-head";
 
-    const article = document.createElement("article");
-    article.className = "feed-item";
-
-    const promptBox = document.createElement("div");
-    promptBox.className = "feed-prompt-box";
+    const wrap = document.createElement("div");
+    wrap.className = "feed-card-prompt-wrap";
 
     const badge = document.createElement("span");
     badge.className = "feed-type-badge";
-    badge.textContent = isVideoItem(item) ? "Video" : "Photo";
-    promptBox.appendChild(badge);
+    badge.textContent = mediaLabel;
+    wrap.appendChild(badge);
 
     if (refThumbDataUrl) {
       const refImg = document.createElement("img");
       refImg.className = "feed-ref-thumb";
       refImg.src = refThumbDataUrl;
       refImg.alt = "Reference photo";
-      promptBox.appendChild(refImg);
+      wrap.appendChild(refImg);
     }
 
-    const labelText = item.mode && item.mode !== "text"
-      ? (item.user_prompt || "Reference photo")
-      : (item.prompt || "");
+    const textCol = document.createElement("div");
+    textCol.className = "feed-card-text-col";
+
     const txt = document.createElement("div");
-    txt.textContent = labelText;
-    promptBox.appendChild(txt);
-    article.appendChild(promptBox);
+    txt.className = "feed-prompt-text";
+    txt.textContent = promptText || "Reference photo";
+    textCol.appendChild(txt);
+
+    if (organizedText) {
+      const orgNote = document.createElement("div");
+      orgNote.className = "organized-note";
+      orgNote.textContent = "Enhanced prompt: " + organizedText;
+      textCol.appendChild(orgNote);
+    }
+
+    wrap.appendChild(textCol);
+    head.appendChild(wrap);
+    return head;
+  }
+
+  function appendFeedItem(item, _refThumbDataUrl) {
+    els.emptyStage.hidden = true;
+
+    const article = document.createElement("article");
+    article.className = "feed-item";
 
     const resultCard = document.createElement("div");
     resultCard.className = "feed-result-card";
+    const vidFlag = isVideoItem(item);
 
-    if (item.mode && item.mode !== "text" && item.prompt) {
-      const orgNote = document.createElement("div");
-      orgNote.className = "organized-note";
-      orgNote.textContent = "Organized prompt: " + item.prompt;
-      resultCard.appendChild(orgNote);
-    }
+    // Clean top bar: text-only Photo/Video label on top-left, time + Eye preview on top-right
+    const topBar = document.createElement("div");
+    topBar.className = "feed-card-topbar";
+
+    const mediaBadge = document.createElement("span");
+    mediaBadge.className = "feed-media-badge" + (vidFlag ? " is-video" : "");
+    mediaBadge.textContent = vidFlag ? "Video" : "Photo";
+
+    const topRight = document.createElement("div");
+    topRight.className = "feed-card-topright";
+
+    const metaSpan = document.createElement("span");
+    metaSpan.className = "feed-time-label";
+    const timeStr = item.time ? new Date(item.time * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Ready";
+    metaSpan.textContent = vidFlag && item.duration_sec
+      ? item.duration_sec + "s · " + timeStr
+      : timeStr;
+
+    const eyeBtn = document.createElement("button");
+    eyeBtn.type = "button";
+    eyeBtn.className = "feed-eye-icon-btn";
+    eyeBtn.title = "View full photo & prompt";
+    eyeBtn.setAttribute("aria-label", "View full photo and prompt");
+    eyeBtn.appendChild(createEyeSvg());
+    eyeBtn.addEventListener("click", function () {
+      openModal(item);
+    });
+
+    topRight.appendChild(metaSpan);
+    topRight.appendChild(eyeBtn);
+    topBar.appendChild(mediaBadge);
+    topBar.appendChild(topRight);
+    resultCard.appendChild(topBar);
+
+    const mediaStage = document.createElement("div");
+    mediaStage.className = "feed-card-media";
 
     const srcUrl = "/outputs/" + encodeURIComponent(item.file);
-    if (isVideoItem(item)) {
+    if (vidFlag) {
       const vid = document.createElement("video");
       vid.className = "feed-video";
       vid.src = srcUrl;
@@ -1066,24 +1295,22 @@
       vid.autoplay = true;
       vid.muted = true;
       vid.playsInline = true;
-      resultCard.appendChild(vid);
+      mediaStage.appendChild(vid);
     } else {
       const img = document.createElement("img");
       img.className = "feed-image";
       img.src = srcUrl;
       img.alt = item.prompt || "Generated photo";
-      resultCard.appendChild(img);
+      img.title = "Click to view full photo & prompt";
+      img.addEventListener("click", function () {
+        openModal(item);
+      });
+      mediaStage.appendChild(img);
     }
+    resultCard.appendChild(mediaStage);
 
     const actions = document.createElement("div");
     actions.className = "feed-actions";
-
-    const metaSpan = document.createElement("span");
-    metaSpan.className = "muted";
-    const timeStr = item.time ? new Date(item.time * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Ready";
-    metaSpan.textContent = isVideoItem(item) && item.duration_sec
-      ? "Recorded video · " + item.duration_sec + "s · " + timeStr
-      : timeStr;
 
     const right = document.createElement("div");
     right.className = "feed-actions-right";
@@ -1093,7 +1320,7 @@
     reuseBtn.className = "btn btn-outline btn-sm";
     reuseBtn.textContent = "Use prompt";
     reuseBtn.addEventListener("click", function () {
-      setMediaType(isVideoItem(item) ? "video" : "photo");
+      setMediaType(vidFlag ? "video" : "photo");
       els.promptInput.value = item.prompt || "";
       autoResizeTextarea();
       updateGenerateAvailability();
@@ -1105,11 +1332,46 @@
     dlLink.href = srcUrl + "?download=1";
     dlLink.download = item.file;
     dlLink.textContent = "Download";
+    dlLink.addEventListener("click", function (e) {
+      e.preventDefault();
+      downloadMediaFile(item.file, dlLink);
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-outline btn-sm";
+    delBtn.textContent = "Delete";
+    let armed = false;
+    let armTimer = null;
+    delBtn.addEventListener("click", async function () {
+      if (!armed) {
+        armed = true;
+        delBtn.textContent = "Confirm";
+        delBtn.classList.add("btn-confirm");
+        armTimer = setTimeout(function () {
+          armed = false;
+          delBtn.textContent = "Delete";
+          delBtn.classList.remove("btn-confirm");
+        }, 3500);
+        return;
+      }
+      clearTimeout(armTimer);
+      delBtn.disabled = true;
+      const ok = await deleteImageByFile(item.file);
+      if (ok) {
+        article.remove();
+        if (!els.createFeed.querySelector(".feed-item")) {
+          els.emptyStage.hidden = false;
+        }
+      } else {
+        delBtn.disabled = false;
+      }
+    });
 
     right.appendChild(reuseBtn);
     right.appendChild(dlLink);
+    right.appendChild(delBtn);
 
-    actions.appendChild(metaSpan);
     actions.appendChild(right);
     resultCard.appendChild(actions);
 
@@ -1118,13 +1380,17 @@
     els.createFeed.scrollTop = els.createFeed.scrollHeight;
   }
 
-  function appendStatusFeedCard(titleText, detailText) {
+  function appendStatusFeedCard(titleText, detailText, job) {
     els.emptyStage.hidden = true;
     const article = document.createElement("article");
-    article.className = "feed-item";
+    article.className = "feed-item feed-status-item";
 
     const card = document.createElement("div");
     card.className = "feed-result-card";
+
+    if (job) {
+      card.appendChild(buildCardHeader(job.media_type === "video" ? "Video" : "Photo", job.prompt || "", "", ""));
+    }
 
     const head = document.createElement("strong");
     head.textContent = titleText;
@@ -1133,8 +1399,51 @@
     body.className = "notice-banner";
     body.textContent = detailText;
 
+    const actions = document.createElement("div");
+    actions.className = "feed-actions";
+    const left = document.createElement("span");
+    left.className = "muted";
+    left.textContent = "Stopped / cancelled";
+    const right = document.createElement("div");
+    right.className = "feed-actions-right";
+
+    if (job && job.prompt) {
+      const reuseBtn = document.createElement("button");
+      reuseBtn.type = "button";
+      reuseBtn.className = "btn btn-outline btn-sm";
+      reuseBtn.textContent = "Use in Photo";
+      reuseBtn.addEventListener("click", function () {
+        setMediaType("photo");
+        els.promptInput.value = job.prompt === "Reference image" ? "" : job.prompt;
+        autoResizeTextarea();
+        updateGenerateAvailability();
+        els.promptInput.focus();
+      });
+      right.appendChild(reuseBtn);
+    }
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-outline btn-sm";
+    delBtn.textContent = "Delete";
+    delBtn.addEventListener("click", async function () {
+      if (job && job.id) {
+        await deleteJobById(job.id, article);
+      } else {
+        article.remove();
+        if (!els.createFeed.querySelector(".feed-item")) {
+          els.emptyStage.hidden = false;
+        }
+      }
+    });
+    right.appendChild(delBtn);
+
+    actions.appendChild(left);
+    actions.appendChild(right);
+
     card.appendChild(head);
     card.appendChild(body);
+    card.appendChild(actions);
     article.appendChild(card);
     els.createFeed.appendChild(article);
     els.createFeed.scrollTop = els.createFeed.scrollHeight;
@@ -1153,7 +1462,7 @@
     });
   }
 
-  async function stopJobById(jobId, editMode) {
+  async function stopJobById(jobId, editMode, overrideMediaType) {
     try {
       const res = await fetch("/api/jobs/" + encodeURIComponent(jobId) + "/stop", {
         method: "POST",
@@ -1166,8 +1475,9 @@
       }
       const job = await res.json().catch(function () { return null; });
       if (editMode && job) {
-        setMediaType(job.media_type === "video" ? "video" : "photo");
-        els.promptInput.value = job.prompt === "Reference photo" ? "" : (job.prompt || "");
+        const nextType = overrideMediaType || (job.media_type === "video" ? "video" : "photo");
+        setMediaType(nextType);
+        els.promptInput.value = (job.prompt === "Reference photo" || job.prompt === "Reference image") ? "" : (job.prompt || "");
         autoResizeTextarea();
         updateGenerateAvailability();
         els.promptInput.focus();
@@ -1178,12 +1488,39 @@
     }
   }
 
+  async function deleteJobById(jobId, articleEl) {
+    state.completedJobIds.add(jobId);
+    try {
+      const res = await fetch("/api/jobs/" + encodeURIComponent(jobId), {
+        method: "DELETE",
+        headers: authHeaders(),
+        credentials: "same-origin"
+      });
+      if (res.status === 401) {
+        clearSession();
+        return;
+      }
+      if (articleEl && articleEl.parentNode) {
+        articleEl.remove();
+      }
+      state.jobs = state.jobs.filter(function (j) { return j.id !== jobId; });
+      renderQueueStrip();
+      if (!els.createFeed.querySelector(".feed-item")) {
+        els.emptyStage.hidden = false;
+      }
+      await pollJobsOnce();
+    } catch (_err) {
+      showNotice(els.generateError, "Could not delete prompt job.");
+    }
+  }
+
   function renderQueueStrip() {
     const activeJobs = state.jobs.filter(function (j) {
       return j.status === "running" || j.status === "queued";
     });
 
-    if (!activeJobs.length) {
+    // Keep a single Stop button on the inline pending card when only 1 job is active
+    if (activeJobs.length <= 1) {
       els.queueStrip.hidden = true;
       els.queueList.textContent = "";
       return;
@@ -1217,24 +1554,25 @@
       const actions = document.createElement("div");
       actions.className = "queue-item-actions";
 
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "btn btn-outline btn-sm";
-      editBtn.textContent = "Edit";
-      editBtn.addEventListener("click", function () {
-        stopJobById(job.id, true);
-      });
-
       const stopBtn = document.createElement("button");
       stopBtn.type = "button";
-      stopBtn.className = "btn btn-primary btn-sm";
+      stopBtn.className = "btn btn-outline btn-sm";
       stopBtn.textContent = "Stop";
       stopBtn.addEventListener("click", function () {
         stopJobById(job.id, false);
       });
 
-      actions.appendChild(editBtn);
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-outline btn-sm";
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", function () {
+        const card = els.createFeed.querySelector('.pending-job-card[data-job-id="' + job.id + '"]');
+        deleteJobById(job.id, card);
+      });
+
       actions.appendChild(stopBtn);
+      actions.appendChild(delBtn);
 
       row.appendChild(info);
       row.appendChild(actions);
@@ -1260,8 +1598,8 @@
       const statusEl = card.querySelector(".pending-status-text");
       if (job && statusEl) {
         statusEl.textContent = job.status === "running"
-          ? "Creating " + job.media_type + "... (" + (job.elapsed_sec || 0) + "s)"
-          : "Waiting in run queue (#" + (job.queue_position || 1) + ")...";
+          ? "Synthesizing " + job.media_type + "... (" + (job.elapsed_sec || 0) + "s)"
+          : "Queued #" + (job.queue_position || 1) + " — preparing canvas...";
       }
     });
 
@@ -1275,10 +1613,10 @@
       } else if (job.status === "error") {
         state.completedJobIds.add(job.id);
         showNotice(els.generateError, job.error || "FLUX failed to generate output.");
-        appendStatusFeedCard("Generation failed", job.error || "FLUX did not return an image.");
+        appendStatusFeedCard("Generation failed", job.error || "FLUX did not return an image.", job);
       } else if (job.status === "stopped") {
         state.completedJobIds.add(job.id);
-        appendStatusFeedCard("Generation stopped", "Stopped \"" + (job.prompt || "prompt") + "\".");
+        appendStatusFeedCard("Generation stopped", "Stopped \"" + (job.prompt || "prompt") + "\".", job);
       }
     });
 
@@ -1342,40 +1680,57 @@
     article.className = "feed-item pending-job-card";
     article.dataset.jobId = job.id;
 
-    const promptBox = document.createElement("div");
-    promptBox.className = "feed-prompt-box";
-    const badge = document.createElement("span");
-    badge.className = "feed-type-badge";
-    badge.textContent = job.media_type === "video" ? "Video" : "Photo";
-    promptBox.appendChild(badge);
-    if (refDataUrl) {
-      const refImg = document.createElement("img");
-      refImg.className = "feed-ref-thumb";
-      refImg.src = refDataUrl;
-      refImg.alt = "Reference photo";
-      promptBox.appendChild(refImg);
-    }
-    const promptTxt = document.createElement("div");
-    promptTxt.textContent = job.prompt || "Reference photo";
-    promptBox.appendChild(promptTxt);
+    const card = document.createElement("div");
+    card.className = "feed-result-card";
+    card.appendChild(buildCardHeader(job.media_type === "video" ? "Video" : "Photo", job.prompt || "Reference photo", refDataUrl, ""));
+
+    const loaderStage = document.createElement("div");
+    loaderStage.className = "ai-loader-stage";
+
+    const orbWrap = document.createElement("div");
+    orbWrap.className = "ai-orb-wrap";
+    const ringOuter = document.createElement("div");
+    ringOuter.className = "ai-orb-ring";
+    const ringInner = document.createElement("div");
+    ringInner.className = "ai-orb-ring-inner";
+    const core = document.createElement("div");
+    core.className = "ai-orb-core";
+    orbWrap.appendChild(ringOuter);
+    orbWrap.appendChild(ringInner);
+    orbWrap.appendChild(core);
+
+    const statusText = document.createElement("div");
+    statusText.className = "ai-loader-label pending-status-text";
+    statusText.textContent = job.status === "running"
+      ? "Synthesizing " + job.media_type + "... (0s)"
+      : "Queued #" + (job.queue_position || 1) + " — preparing canvas...";
+
+    const subText = document.createElement("div");
+    subText.className = "ai-loader-sub";
+    subText.textContent = job.media_type === "video"
+      ? "Rendering motion frames with HK DigiVerse AI"
+      : "Crafting pixels with HK DigiVerse AI";
+
+    loaderStage.appendChild(orbWrap);
+    loaderStage.appendChild(statusText);
+    loaderStage.appendChild(subText);
+    card.appendChild(loaderStage);
 
     const genBox = document.createElement("div");
     genBox.className = "generating-box";
 
-    const left = document.createElement("div");
-    left.className = "generating-left";
-    const spinner = document.createElement("div");
-    spinner.className = "spinner";
-    const statusText = document.createElement("span");
-    statusText.className = "muted pending-status-text";
-    statusText.textContent = job.status === "running"
-      ? "Creating " + job.media_type + "... (0s)"
-      : "Waiting in run queue (#" + (job.queue_position || 1) + ")...";
-    left.appendChild(spinner);
-    left.appendChild(statusText);
-
     const right = document.createElement("div");
     right.className = "generating-actions";
+
+    const switchTarget = job.media_type === "video" ? "photo" : "video";
+    const switchBtn = document.createElement("button");
+    switchBtn.type = "button";
+    switchBtn.className = "btn btn-outline btn-sm";
+    switchBtn.textContent = switchTarget === "photo" ? "Switch to Photo" : "Switch to Video";
+    switchBtn.addEventListener("click", function () {
+      stopJobById(job.id, true, switchTarget);
+    });
+
     const editBtn = document.createElement("button");
     editBtn.type = "button";
     editBtn.className = "btn btn-outline btn-sm";
@@ -1383,6 +1738,7 @@
     editBtn.addEventListener("click", function () {
       stopJobById(job.id, true);
     });
+
     const stopBtn = document.createElement("button");
     stopBtn.type = "button";
     stopBtn.className = "btn btn-primary btn-sm";
@@ -1390,13 +1746,23 @@
     stopBtn.addEventListener("click", function () {
       stopJobById(job.id, false);
     });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-outline btn-sm";
+    delBtn.textContent = "Delete";
+    delBtn.addEventListener("click", function () {
+      deleteJobById(job.id, article);
+    });
+
+    right.appendChild(switchBtn);
     right.appendChild(editBtn);
     right.appendChild(stopBtn);
+    right.appendChild(delBtn);
 
-    genBox.appendChild(left);
     genBox.appendChild(right);
-    article.appendChild(promptBox);
-    article.appendChild(genBox);
+    card.appendChild(genBox);
+    article.appendChild(card);
     els.createFeed.appendChild(article);
     els.createFeed.scrollTop = els.createFeed.scrollHeight;
   }
@@ -1548,6 +1914,10 @@
       dlBtn.href = srcUrl + "?download=1";
       dlBtn.download = item.file;
       dlBtn.textContent = "Download";
+      dlBtn.addEventListener("click", function (e) {
+        e.preventDefault();
+        downloadMediaFile(item.file, dlBtn);
+      });
 
       const delBtn = document.createElement("button");
       delBtn.type = "button";
@@ -1800,7 +2170,8 @@
   // ---------------- MODAL ----------------
   function openModal(item) {
     const vid = isVideoItem(item);
-    const srcUrl = "/outputs/" + encodeURIComponent(item.file);
+    const hasFile = Boolean(item && item.file);
+    const srcUrl = hasFile ? "/outputs/" + encodeURIComponent(item.file) : "";
 
     state.modalItem = item;
     state.modalDeleteConfirm = false;
@@ -1808,15 +2179,36 @@
     els.modalDeleteBtn.classList.remove("btn-confirm");
     els.modalDeleteBtn.disabled = false;
 
+    if (els.modalTitle) {
+      els.modalTitle.textContent = hasFile
+        ? (vid ? "Video Preview" : "Photo Preview")
+        : "Prompt Preview";
+    }
     els.modalPrompt.textContent = item.prompt || "";
-    els.modalRefBtn.hidden = vid;
+    if (els.modalCopyBtn) {
+      els.modalCopyBtn.textContent = "Copy prompt";
+      els.modalCopyBtn.hidden = !(item.prompt || "").trim();
+    }
 
-    if (vid) {
+    els.modalRefBtn.hidden = !hasFile || vid;
+    els.modalDownloadBtn.hidden = !hasFile;
+    els.modalDeleteBtn.hidden = !hasFile;
+
+    if (!hasFile) {
+      els.modalImage.hidden = true;
+      els.modalImage.src = "";
+      els.modalVideo.hidden = true;
+      els.modalVideo.pause();
+      els.modalVideo.src = "";
+      if (els.modalNoMedia) els.modalNoMedia.hidden = false;
+    } else if (vid) {
+      if (els.modalNoMedia) els.modalNoMedia.hidden = true;
       els.modalImage.hidden = true;
       els.modalImage.src = "";
       els.modalVideo.hidden = false;
       els.modalVideo.src = srcUrl;
     } else {
+      if (els.modalNoMedia) els.modalNoMedia.hidden = true;
       els.modalVideo.hidden = true;
       els.modalVideo.pause();
       els.modalVideo.src = "";
@@ -1825,8 +2217,17 @@
       els.modalImage.alt = item.prompt || "Generated photo";
     }
 
-    els.modalDownloadBtn.href = srcUrl + "?download=1";
-    els.modalDownloadBtn.download = item.file;
+    if (hasFile) {
+      els.modalDownloadBtn.href = srcUrl + "?download=1";
+      els.modalDownloadBtn.download = item.file;
+      els.modalDownloadBtn.onclick = function (e) {
+        e.preventDefault();
+        downloadMediaFile(item.file, els.modalDownloadBtn);
+      };
+    } else {
+      els.modalDownloadBtn.href = "#";
+      els.modalDownloadBtn.onclick = null;
+    }
     els.imageModal.hidden = false;
   }
 
@@ -1837,6 +2238,7 @@
     els.modalImage.src = "";
     els.modalVideo.pause();
     els.modalVideo.src = "";
+    if (els.modalNoMedia) els.modalNoMedia.hidden = true;
   }
 
   // ---------------- EVENTS ----------------
@@ -1891,6 +2293,15 @@
       updateGenerateAvailability();
     });
 
+    if (els.clearPromptBtn) {
+      els.clearPromptBtn.addEventListener("click", function () {
+        els.promptInput.value = "";
+        autoResizeTextarea();
+        updateGenerateAvailability();
+        els.promptInput.focus();
+      });
+    }
+
     els.promptInput.addEventListener("keydown", function (e) {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
@@ -1930,6 +2341,9 @@
     els.refClearBtn.addEventListener("click", clearReferenceImage);
 
     // Image Analyzer listeners
+    if (els.analyzerLoadBtn) {
+      els.analyzerLoadBtn.addEventListener("click", loadAnalyzerModel);
+    }
     if (els.analyzerAttachBtn) {
       els.analyzerAttachBtn.addEventListener("click", function () {
         els.analyzerFileInput.click();
@@ -2100,6 +2514,11 @@
     els.adminRagForm.addEventListener("submit", submitAdminDoc);
 
     els.modalClose.addEventListener("click", closeModal);
+    if (els.modalCopyBtn) {
+      els.modalCopyBtn.addEventListener("click", function () {
+        copyPromptText(els.modalPrompt.textContent || "", els.modalCopyBtn, "Copy prompt");
+      });
+    }
     els.imageModal.addEventListener("click", function (e) {
       if (e.target === els.imageModal) {
         closeModal();
@@ -2198,6 +2617,7 @@
 
   applyTheme(state.theme);
   applySidebarCollapsed(false);
+  setMediaType("photo");
   bindEvents();
   checkSession();
 })();

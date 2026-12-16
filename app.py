@@ -15,6 +15,7 @@ import model_loader
 import rag
 from generator import (
     delete_image,
+    delete_job,
     enqueue_job,
     generate_image,
     list_user_jobs,
@@ -23,7 +24,13 @@ from generator import (
     stop_job,
     user_owns_file,
 )
-from vision_prompt import analyze_images_to_prompts, describe_image, extract_embedded_image
+from vision_prompt import (
+    analyze_images_to_prompts,
+    describe_image,
+    extract_embedded_image,
+    get_analyzer_status,
+    preload_captioner,
+)
 
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
@@ -225,6 +232,19 @@ def _parse_generate_request(default_media: str = "photo"):
     return prompt, ref_image, media_type
 
 
+@app.get("/api/analyzer/status")
+@auth.login_required
+def analyzer_status():
+    return jsonify(get_analyzer_status())
+
+
+@app.post("/api/analyzer/load")
+@auth.login_required
+def analyzer_load():
+    status = preload_captioner(force_retry=True)
+    return jsonify(status), (200 if status["status"] != "error" else 503)
+
+
 @app.post("/api/analyze-image")
 @auth.login_required
 def analyze_image():
@@ -246,7 +266,13 @@ def analyze_image():
         return jsonify({"error": "Attach or drop a valid image to analyze."}), 400
 
     prompt_desc = describe_image(ref_image)
-    return jsonify({"image_prompt": prompt_desc})
+    st = get_analyzer_status()
+    return jsonify({
+        "image_prompt": prompt_desc,
+        "caption_loaded": st["caption_loaded"],
+        "analyzer_status": st["status"],
+        "model_error": st["error"],
+    })
 
 
 @app.post("/api/analyze-images")
@@ -351,6 +377,14 @@ def cancel_job(job_id):
     if job is None:
         return jsonify({"error": "Job not found."}), 404
     return jsonify(job)
+
+
+@app.delete("/api/jobs/<job_id>")
+@auth.login_required
+def remove_job(job_id):
+    if not delete_job(job_id, g.current_user):
+        return jsonify({"error": "Job not found."}), 404
+    return jsonify({"ok": True, "id": job_id})
 
 
 @app.get("/api/history")

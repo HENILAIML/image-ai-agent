@@ -12,7 +12,9 @@ import config
 _caption_lock = threading.Lock()
 _captioner = {
     "loaded": False,
+    "loading": False,
     "failed": False,
+    "error": "",
     "processor": None,
     "model": None,
     "device": "cpu",
@@ -21,39 +23,97 @@ _captioner = {
 _DATA_URI_RE = re.compile(r"data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+")
 
 
-def _load_captioner():
+def get_analyzer_status() -> dict:
+    """Return current status of the image analyzer vision captioner."""
+    model_id = (config.CAPTION_MODEL or "").strip()
+    disabled = not model_id or model_id.lower() in ("none", "off", "disabled")
+    with _caption_lock:
+        loaded = bool(_captioner["loaded"] and _captioner["model"] is not None)
+        loading = bool(_captioner["loading"])
+        failed = bool(_captioner["failed"])
+        err = _captioner["error"]
+
+    if config.MOCK_MODEL:
+        status = "mock"
+    elif disabled:
+        status = "disabled"
+    elif loaded:
+        status = "ready"
+    elif loading:
+        status = "loading"
+    elif failed:
+        status = "error"
+    else:
+        status = "idle"
+
+    return {
+        "status": status,
+        "model": model_id,
+        "caption_loaded": loaded,
+        "mock_mode": config.MOCK_MODEL,
+        "error": err,
+    }
+
+
+def _load_captioner(force_retry: bool = False):
     """Lazy-load BLIP image captioner once; falls back cleanly if unavailable or disabled."""
     model_id = (config.CAPTION_MODEL or "").strip()
     if config.MOCK_MODEL or not model_id or model_id.lower() in ("none", "off", "disabled"):
         return None, None, "cpu"
 
     with _caption_lock:
-        if _captioner["loaded"]:
+        if _captioner["loaded"] and _captioner["model"] is not None:
             return _captioner["processor"], _captioner["model"], _captioner["device"]
+        if force_retry:
+            _captioner["failed"] = False
+            _captioner["error"] = ""
         if _captioner["failed"]:
             return None, None, "cpu"
+        _captioner["loading"] = True
+
+    try:
+        import torch
+        from transformers import BlipForConditionalGeneration, BlipProcessor
 
         try:
-            import torch
-            from transformers import BlipForConditionalGeneration, BlipProcessor
-
+            processor = BlipProcessor.from_pretrained(model_id, local_files_only=True)
+            model = BlipForConditionalGeneration.from_pretrained(model_id, local_files_only=True)
+        except Exception:
             processor = BlipProcessor.from_pretrained(model_id)
             model = BlipForConditionalGeneration.from_pretrained(model_id)
 
-            # Keep BLIP on CPU unless GPU has ample VRAM so FLUX.2 keeps GPU memory headroom.
-            device = "cpu"
-            if torch.cuda.is_available():
-                vram_gb = torch.cuda.get_device_properties(0).total_memory / 1024**3
-                if vram_gb >= 20:
-                    device = "cuda"
-            model.to(device)
-            model.eval()
+        # Keep BLIP on CPU unless GPU has ample VRAM so FLUX.2 keeps GPU memory headroom.
+        device = "cpu"
+        if torch.cuda.is_available():
+            vram_gb = torch.cuda.get_device_properties(0).total_memory / 1024**3
+            if vram_gb >= 20:
+                device = "cuda"
+        model.to(device)
+        model.eval()
 
-            _captioner.update(loaded=True, processor=processor, model=model, device=device)
-            return processor, model, device
-        except Exception:
+        with _caption_lock:
+            _captioner.update(
+                loaded=True,
+                loading=False,
+                failed=False,
+                error="",
+                processor=processor,
+                model=model,
+                device=device,
+            )
+        return processor, model, device
+    except Exception as exc:
+        with _caption_lock:
+            _captioner["loading"] = False
             _captioner["failed"] = True
-            return None, None, "cpu"
+            _captioner["error"] = f"{type(exc).__name__}: {exc}"
+        return None, None, "cpu"
+
+
+def preload_captioner(force_retry: bool = False) -> dict:
+    """Load the image analyzer vision model on demand and return its status."""
+    _load_captioner(force_retry=force_retry)
+    return get_analyzer_status()
 
 
 def _caption_with_blip(image: Image.Image) -> str:
@@ -234,7 +294,12 @@ def analyze_images_to_prompts(
         else:
             combined = f"unified scene combining references: {joined}, cohesive composition, high detail"
 
+    st = get_analyzer_status()
     return {
         "results": results,
         "combined_prompt": combined,
+        "caption_loaded": st["caption_loaded"],
+        "analyzer_status": st["status"],
+        "model": st["model"],
+        "model_error": st["error"],
     }
