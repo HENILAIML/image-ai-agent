@@ -16,9 +16,10 @@ import cv2
 from PIL import Image
 import pytest
 
-# Keep test imports isolated from production .env MongoDB credentials
+# Keep test imports isolated from production .env MongoDB credentials & aux model preload
 os.environ["MONGODB_URI"] = ""
 os.environ["MONGODB_PASSWORD"] = ""
+os.environ["LOAD_AUX_MODELS"] = "0"
 os.environ["ADMIN_USERNAME"] = "admin"
 os.environ["ADMIN_PASSWORD"] = "admin1234"
 os.environ["USER_USERNAME"] = "user1"
@@ -99,6 +100,8 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert "clear-prompt-btn" in html
     assert "analyzer-status-bar" in html
     assert "analyzer-load-btn" in html
+    assert "help-status-bar" in html
+    assert "help-load-btn" in html
     assert "queue-strip" in html
     assert "nav-admin" in html
     assert "nav-help" in html
@@ -126,7 +129,11 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
 
     health = client.get("/health")
     assert health.status_code == 200
-    assert health.get_json()["db"] == "ok"
+    hjson = health.get_json()
+    assert hjson["db"] == "ok"
+    assert "models" in hjson
+    assert "image_analyzer" in hjson["models"]
+    assert "help_agent" in hjson["models"]
 
     css = client.get("/static/style.css").get_data(as_text=True)
     assert "--bg: #000000" in css
@@ -971,6 +978,8 @@ def test_18_multi_photo_analyzer_page_and_api(client):
 def test_19_delete_job_and_analyzer_status(client):
     assert client.get("/api/analyzer/status").status_code == 401
     assert client.post("/api/analyzer/load").status_code == 401
+    assert client.get("/api/help/status").status_code == 401
+    assert client.post("/api/help/load").status_code == 401
 
     client.post("/api/register", json={"username": "jobdel", "password": "pass123"})
 
@@ -981,6 +990,14 @@ def test_19_delete_job_and_analyzer_status(client):
     load_res = client.post("/api/analyzer/load")
     assert load_res.status_code == 200
     assert load_res.get_json()["mock_mode"] is True
+
+    hst = client.get("/api/help/status")
+    assert hst.status_code == 200
+    assert hst.get_json()["status"] == "mock"
+
+    hload_res = client.post("/api/help/load")
+    assert hload_res.status_code == 200
+    assert hload_res.get_json()["mock_mode"] is True
 
     j_res = client.post("/api/jobs", json={"prompt": "delete me", "media_type": "photo"})
     assert j_res.status_code == 202

@@ -30,6 +30,7 @@ from vision_prompt import (
     extract_embedded_image,
     get_analyzer_status,
     preload_captioner,
+    start_loading as start_analyzer_loading,
 )
 
 app = Flask(__name__)
@@ -68,6 +69,8 @@ def index():
 def health():
     db_ok = db.check_db_health()
     state = model_loader.get_state()
+    analyzer = get_analyzer_status()
+    helper = rag.get_help_model_status()
     code = 200 if db_ok else 503
     payload = {
         "status": "ok" if db_ok else "degraded",
@@ -77,6 +80,15 @@ def health():
         "can_run_flux": state.get("can_run_flux", True),
         "total_ram_gb": state.get("total_ram_gb", 0.0),
         "avail_ram_gb": state.get("avail_ram_gb", 0.0),
+        "models": {
+            "generator": {
+                "status": state.get("status", "idle"),
+                "model": state.get("model", config.MODEL_PATH),
+                "mock_mode": state.get("mock_mode", config.MOCK_MODEL),
+            },
+            "image_analyzer": analyzer,
+            "help_agent": helper,
+        },
     }
     note = db.get_fallback_reason()
     if note:
@@ -430,6 +442,19 @@ def outputs(filename):
 
 # ---------------- HELP AGENT (USER + ADMIN) ----------------
 
+@app.get("/api/help/status")
+@auth.login_required
+def help_status():
+    return jsonify(rag.get_help_model_status())
+
+
+@app.post("/api/help/load")
+@auth.login_required
+def help_load():
+    status = rag.preload_help_model(force_retry=True)
+    return jsonify(status), (200 if status["status"] != "error" else 503)
+
+
 @app.post("/api/help")
 @auth.login_required
 def help_ask():
@@ -493,5 +518,12 @@ def admin_delete_doc(doc_id):
 
 
 if __name__ == "__main__":
+    print(
+        f"[Startup] Generator={config.MODEL_PATH} (MOCK_MODEL={int(config.MOCK_MODEL)}) | "
+        f"ImageAnalyzer={config.CAPTION_MODEL} | HelpAgent={config.RAG_EMBEDDING_MODEL}",
+        flush=True,
+    )
     model_loader.start_loading()
+    start_analyzer_loading()
+    rag.start_loading()
     app.run(host=config.HOST, port=config.PORT, threaded=True, load_dotenv=False)

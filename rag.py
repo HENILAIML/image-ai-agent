@@ -2,12 +2,118 @@
 from collections import Counter
 from io import BytesIO
 import math
+import os
 from pathlib import Path
 import re
+import threading
 import time
 import uuid
 
+import numpy as np
+
+import config
 import db
+
+_embed_lock = threading.Lock()
+_embed_state = {
+    "loaded": False,
+    "loading": False,
+    "failed": False,
+    "error": "",
+    "model": None,
+    "model_id": "",
+}
+
+
+def _aux_models_enabled() -> bool:
+    """Return True when real Help Agent embedding model should load."""
+    return (not config.MOCK_MODEL) or os.environ.get("LOAD_AUX_MODELS", "").lower() in ("1", "true", "yes")
+
+
+def get_help_model_status() -> dict:
+    """Return current load status of the Help Agent embedding model."""
+    model_id = (config.RAG_EMBEDDING_MODEL or "").strip()
+    disabled = not model_id or model_id.lower() in ("none", "off", "disabled")
+    with _embed_lock:
+        loaded = bool(_embed_state["loaded"] and _embed_state["model"] is not None)
+        loading = bool(_embed_state["loading"])
+        failed = bool(_embed_state["failed"])
+        err = _embed_state["error"]
+
+    if not _aux_models_enabled():
+        status = "mock"
+    elif disabled:
+        status = "disabled"
+    elif loaded:
+        status = "ready"
+    elif loading:
+        status = "loading"
+    elif failed:
+        status = "error"
+    else:
+        status = "idle"
+
+    return {
+        "status": status,
+        "model": model_id,
+        "loaded": loaded,
+        "mock_mode": not _aux_models_enabled(),
+        "error": err,
+    }
+
+
+def _load_help_model(force_retry: bool = False):
+    """Lazy-load SentenceTransformer embedding model once for semantic Help Agent retrieval."""
+    model_id = (config.RAG_EMBEDDING_MODEL or "").strip()
+    if (not _aux_models_enabled()) or not model_id or model_id.lower() in ("none", "off", "disabled"):
+        return None
+
+    with _embed_lock:
+        if _embed_state["loaded"] and _embed_state["model"] is not None and _embed_state["model_id"] == model_id:
+            return _embed_state["model"]
+        if force_retry:
+            _embed_state["failed"] = False
+            _embed_state["error"] = ""
+        if _embed_state["failed"]:
+            return None
+        _embed_state["loading"] = True
+
+    try:
+        from sentence_transformers import SentenceTransformer
+
+        try:
+            model = SentenceTransformer(model_id, device="cpu", local_files_only=True)
+        except Exception:
+            model = SentenceTransformer(model_id, device="cpu")
+
+        with _embed_lock:
+            _embed_state.update(
+                loaded=True,
+                loading=False,
+                failed=False,
+                error="",
+                model=model,
+                model_id=model_id,
+            )
+        return model
+    except Exception as exc:
+        with _embed_lock:
+            _embed_state["loading"] = False
+            _embed_state["failed"] = True
+            _embed_state["error"] = f"{type(exc).__name__}: {exc}"
+        return None
+
+
+def preload_help_model(force_retry: bool = False) -> dict:
+    """Load the Help Agent embedding model on demand and return its status."""
+    _load_help_model(force_retry=force_retry)
+    return get_help_model_status()
+
+
+def start_loading() -> None:
+    """Start loading the Help Agent embedding model in the background at server boot."""
+    if _aux_models_enabled():
+        threading.Thread(target=preload_help_model, daemon=True).start()
 
 _TOKEN_RE = re.compile(r"[a-z0-9]{2,}")
 _STOPWORDS = {
@@ -149,6 +255,18 @@ def answer_help_question(question: str, top_k: int = 3) -> dict:
             "matches": 0,
         }
 
+    embed_model = _load_help_model()
+    semantic_scores = None
+    if embed_model is not None:
+        try:
+            texts = [f"{c.get('title', '')}: {c.get('content', '')}" for c in chunks]
+            vecs = embed_model.encode([query] + texts, normalize_embeddings=True)
+            q_emb = np.asarray(vecs[0], dtype=np.float32)
+            c_embs = np.asarray(vecs[1:], dtype=np.float32)
+            semantic_scores = (c_embs @ q_emb).tolist()
+        except Exception:
+            semantic_scores = None
+
     doc_tokens_list = [_tokenize(f"{c.get('title', '')} {c.get('content', '')}") for c in chunks]
     num_docs = len(doc_tokens_list)
     df: Counter[str] = Counter()
@@ -163,24 +281,26 @@ def answer_help_question(question: str, top_k: int = 3) -> dict:
 
     scored = []
     q_set = set(q_tokens)
-    for chunk, toks in zip(chunks, doc_tokens_list):
-        if not toks:
-            continue
-        overlap_terms = q_set.intersection(toks)
-        if not overlap_terms:
-            continue
+    for idx, (chunk, toks) in enumerate(zip(chunks, doc_tokens_list)):
+        overlap_terms = q_set.intersection(toks) if toks else set()
+        lex_score = 0.0
+        if overlap_terms:
+            c_counts = Counter(toks)
+            c_vec = {t: cnt * idf.get(t, 1.0) for t, cnt in c_counts.items()}
+            c_norm = math.sqrt(sum(v * v for v in c_vec.values())) or 1.0
+            dot = sum(q_vec[t] * c_vec[t] for t in overlap_terms if t in c_vec)
+            cosine = dot / (q_norm * c_norm)
+            coverage = len(overlap_terms) / len(q_set)
+            phrase_bonus = 0.25 if query.lower() in chunk["content"].lower() else 0.0
+            lex_score = (0.65 * cosine) + (0.35 * coverage) + phrase_bonus
 
-        c_counts = Counter(toks)
-        c_vec = {t: cnt * idf.get(t, 1.0) for t, cnt in c_counts.items()}
-        c_norm = math.sqrt(sum(v * v for v in c_vec.values())) or 1.0
-
-        dot = sum(q_vec[t] * c_vec[t] for t in overlap_terms if t in c_vec)
-        cosine = dot / (q_norm * c_norm)
-        coverage = len(overlap_terms) / len(q_set)
-        phrase_bonus = 0.25 if query.lower() in chunk["content"].lower() else 0.0
-        score = (0.65 * cosine) + (0.35 * coverage) + phrase_bonus
-        if score >= 0.14:
-            scored.append((score, chunk))
+        sem_score = float(semantic_scores[idx]) if semantic_scores is not None else 0.0
+        if semantic_scores is not None:
+            combined = (0.65 * sem_score) + (0.35 * lex_score)
+            if sem_score >= 0.32 or (overlap_terms and combined >= 0.22):
+                scored.append((combined, chunk))
+        elif lex_score >= 0.14:
+            scored.append((lex_score, chunk))
 
     scored.sort(key=lambda item: item[0], reverse=True)
     if not scored:
@@ -192,6 +312,7 @@ def answer_help_question(question: str, top_k: int = 3) -> dict:
             "grounded": False,
             "sources": [],
             "matches": 0,
+            "semantic_model_loaded": embed_model is not None,
         }
 
     top_hits = scored[:top_k]
@@ -209,4 +330,5 @@ def answer_help_question(question: str, top_k: int = 3) -> dict:
         "grounded": True,
         "sources": sources,
         "matches": len(top_hits),
+        "semantic_model_loaded": embed_model is not None,
     }

@@ -127,6 +127,9 @@
     galleryGrid: document.getElementById("gallery-grid"),
 
     helpMessages: document.getElementById("help-messages"),
+    helpStatusBar: document.getElementById("help-status-bar"),
+    helpStatusText: document.getElementById("help-status-text"),
+    helpLoadBtn: document.getElementById("help-load-btn"),
     helpQuickBtns: document.getElementById("help-quick-btns"),
     helpForm: document.getElementById("help-form"),
     helpInput: document.getElementById("help-input"),
@@ -553,6 +556,9 @@
       if (!res.ok) return;
       const data = await res.json().catch(function () { return {}; });
       renderAnalyzerStatus(data);
+      if (data.status === "loading" && state.loggedIn) {
+        window.setTimeout(checkAnalyzerStatus, 2000);
+      }
     } catch (_err) {
       // Ignore transient status error
     }
@@ -810,6 +816,8 @@
 
     syncRoute();
     startStatusPolling();
+    checkAnalyzerStatus();
+    checkHelpStatus();
     loadWorkspaceData();
     if (isAdmin) {
       loadAdminDocs();
@@ -936,6 +944,7 @@
     } else if (route === "admin" && state.role === "admin") {
       loadAdminDocs();
     } else if (route === "help") {
+      checkHelpStatus();
       els.helpInput.focus();
     } else {
       els.promptInput.focus();
@@ -1983,6 +1992,90 @@
   }
 
   // ---------------- HELP AGENT (GROUNDED RAG) ----------------
+  function renderHelpStatus(data) {
+    if (!els.helpStatusBar || !els.helpStatusText) return;
+    els.helpStatusBar.classList.remove("ready", "loading", "error");
+    const status = (data && data.status) || "idle";
+    const modelName = (data && data.model) || "all-MiniLM-L6-v2";
+
+    if (status === "ready") {
+      els.helpStatusBar.classList.add("ready");
+      els.helpStatusText.textContent = "Help Agent model ready (" + modelName + ")";
+      if (els.helpLoadBtn) els.helpLoadBtn.hidden = true;
+    } else if (status === "loading") {
+      els.helpStatusBar.classList.add("loading");
+      els.helpStatusText.textContent = "Loading Help Agent model (" + modelName + ")...";
+      if (els.helpLoadBtn) {
+        els.helpLoadBtn.hidden = false;
+        els.helpLoadBtn.disabled = true;
+      }
+    } else if (status === "error") {
+      els.helpStatusBar.classList.add("error");
+      els.helpStatusText.textContent = "Help model failed to load — using keyword retrieval" + (data.error ? " (" + data.error + ")" : "");
+      if (els.helpLoadBtn) {
+        els.helpLoadBtn.hidden = false;
+        els.helpLoadBtn.disabled = false;
+        els.helpLoadBtn.textContent = "Retry Load";
+      }
+    } else if (status === "mock") {
+      els.helpStatusBar.classList.add("ready");
+      els.helpStatusText.textContent = "Help Agent ready (keyword retrieval mode)";
+      if (els.helpLoadBtn) els.helpLoadBtn.hidden = true;
+    } else if (status === "disabled") {
+      els.helpStatusText.textContent = "Help Agent keyword retrieval active";
+      if (els.helpLoadBtn) els.helpLoadBtn.hidden = true;
+    } else {
+      els.helpStatusText.textContent = "Help Agent model not loaded yet (" + modelName + ")";
+      if (els.helpLoadBtn) {
+        els.helpLoadBtn.hidden = false;
+        els.helpLoadBtn.disabled = false;
+        els.helpLoadBtn.textContent = "Load Help Model";
+      }
+    }
+  }
+
+  async function checkHelpStatus() {
+    if (!state.loggedIn) return;
+    try {
+      const res = await fetch("/api/help/status", {
+        headers: authHeaders(),
+        credentials: "same-origin"
+      });
+      if (res.status === 401) {
+        clearSession();
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json().catch(function () { return {}; });
+      renderHelpStatus(data);
+      if (data.status === "loading" && state.loggedIn) {
+        window.setTimeout(checkHelpStatus, 2000);
+      }
+    } catch (_err) {
+      // Ignore transient status error
+    }
+  }
+
+  async function loadHelpModel() {
+    if (!els.helpLoadBtn) return;
+    renderHelpStatus({ status: "loading", model: "Help Agent embeddings" });
+    try {
+      const res = await fetch("/api/help/load", {
+        method: "POST",
+        headers: authHeaders(),
+        credentials: "same-origin"
+      });
+      if (res.status === 401) {
+        clearSession();
+        return;
+      }
+      const data = await res.json().catch(function () { return {}; });
+      renderHelpStatus(data);
+    } catch (_err) {
+      checkHelpStatus();
+    }
+  }
+
   function appendHelpBubble(role, text, sources) {
     const bubble = document.createElement("div");
     bubble.className = "help-bubble " + role;
@@ -2466,6 +2559,9 @@
       });
     }
 
+    if (els.helpLoadBtn) {
+      els.helpLoadBtn.addEventListener("click", loadHelpModel);
+    }
     els.helpForm.addEventListener("submit", submitHelpQuestion);
 
     if (els.ragBrowseBtn && els.ragDocFile) {

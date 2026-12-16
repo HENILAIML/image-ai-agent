@@ -23,6 +23,12 @@ _captioner = {
 _DATA_URI_RE = re.compile(r"data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+")
 
 
+def _aux_models_enabled() -> bool:
+    """Return True when real vision captioning should load (normal mode or LOAD_AUX_MODELS=1)."""
+    import os
+    return (not config.MOCK_MODEL) or os.environ.get("LOAD_AUX_MODELS", "").lower() in ("1", "true", "yes")
+
+
 def get_analyzer_status() -> dict:
     """Return current status of the image analyzer vision captioner."""
     model_id = (config.CAPTION_MODEL or "").strip()
@@ -33,7 +39,7 @@ def get_analyzer_status() -> dict:
         failed = bool(_captioner["failed"])
         err = _captioner["error"]
 
-    if config.MOCK_MODEL:
+    if not _aux_models_enabled():
         status = "mock"
     elif disabled:
         status = "disabled"
@@ -50,7 +56,7 @@ def get_analyzer_status() -> dict:
         "status": status,
         "model": model_id,
         "caption_loaded": loaded,
-        "mock_mode": config.MOCK_MODEL,
+        "mock_mode": not _aux_models_enabled(),
         "error": err,
     }
 
@@ -58,7 +64,7 @@ def get_analyzer_status() -> dict:
 def _load_captioner(force_retry: bool = False):
     """Lazy-load BLIP image captioner once; falls back cleanly if unavailable or disabled."""
     model_id = (config.CAPTION_MODEL or "").strip()
-    if config.MOCK_MODEL or not model_id or model_id.lower() in ("none", "off", "disabled"):
+    if (not _aux_models_enabled()) or not model_id or model_id.lower() in ("none", "off", "disabled"):
         return None, None, "cpu"
 
     with _caption_lock:
@@ -114,6 +120,12 @@ def preload_captioner(force_retry: bool = False) -> dict:
     """Load the image analyzer vision model on demand and return its status."""
     _load_captioner(force_retry=force_retry)
     return get_analyzer_status()
+
+
+def start_loading() -> None:
+    """Start loading the image analyzer vision model in the background at server boot."""
+    if _aux_models_enabled():
+        threading.Thread(target=preload_captioner, daemon=True).start()
 
 
 def _caption_with_blip(image: Image.Image) -> str:

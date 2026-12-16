@@ -403,6 +403,13 @@
       <!-- PAGE 3: USER HELP AGENT (READ-ONLY RAG Q&A, NO UPLOAD PERMISSIONS) -->
       <main id="page-help" class="page page-help" hidden>
         <div class="help-container">
+          <div class="analyzer-status-bar" id="help-status-bar">
+            <div class="analyzer-status-left">
+              <span class="status-dot" id="help-status-dot"></span>
+              <span class="analyzer-status-text" id="help-status-text">Checking Help Agent model...</span>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" id="help-load-btn" hidden>Load Help Model</button>
+          </div>
           <div class="help-header-card">
             <div class="help-header-brand">
               <img class="studio-logo" src="{{ url_for('static', filename='logo.png') }}" alt="HK DigiVerse AI Studio logo">
