@@ -137,21 +137,18 @@
         </button>
 
         <button type="button" class="nav-item" id="nav-help" data-route="help">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <circle cx="12" cy="12" r="9"/>
-            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
-            <line x1="12" y1="17" x2="12.01" y2="17"/>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+            <path d="M8 10h.01M12 10h.01M16 10h.01"/>
           </svg>
           <span>Help Agent</span>
         </button>
 
         <!-- Admin-only navigation tab (hidden & blocked for normal users) -->
         <button type="button" class="nav-item" id="nav-admin" data-route="admin" hidden>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-            <polyline points="14 2 14 8 20 8"/>
-            <line x1="12" y1="18" x2="12" y2="12"/>
-            <line x1="9" y1="15" x2="15" y2="15"/>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="M12 8v6M9 11l3-3 3 3"/>
           </svg>
           <span>Admin RAG</span>
         </button>
@@ -190,7 +187,22 @@
               <path d="M3 6h18M3 12h18M3 18h18"/>
             </svg>
           </button>
-          <span class="page-heading" id="page-heading">New Generation</span>
+          <button
+            type="button"
+            class="icon-btn desktop-only sidebar-toggle-btn"
+            id="sidebar-toggle-btn"
+            title="Hide sidebar (full screen)"
+            aria-label="Hide sidebar"
+            aria-expanded="true"
+          >
+            <svg class="arrow-left" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <path d="M19 12H5M12 19l-7-7 7-7"/>
+            </svg>
+            <svg class="arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <path d="M5 12h14M12 5l7 7-7 7"/>
+            </svg>
+          </button>
+          <span class="page-heading" id="page-heading" hidden></span>
         </div>
         <div class="header-right">
           <button type="button" class="btn btn-outline btn-sm theme-toggle-btn" id="theme-toggle-btn" aria-label="Switch black or white theme">
@@ -287,19 +299,15 @@
         </div>
       </main>
 
-      <!-- PAGE 1B: IMAGE ANALYZER (PHOTOS -> PROMPTS WITH COPY & PASTE) -->
+      <!-- PAGE 1B: IMAGE ANALYZER (PHOTOS -> PROMPT BAR WITH COPY) -->
       <main id="page-analyzer" class="page page-analyzer" hidden>
         <div class="analyzer-scroll" id="analyzer-feed" aria-live="polite">
           <div class="empty-stage analyzer-empty" id="analyzer-empty">
             <img class="studio-logo studio-logo-xl empty-logo" src="{{ url_for('static', filename='logo.png') }}" alt="HK DigiVerse AI Studio logo">
             <h2>Image Analyzer</h2>
             <p class="muted empty-desc">
-              Upload, drag &amp; drop, or paste photos below and send them to convert into detailed prompts with one-click Copy and Paste.
+              Click <strong>+</strong> below (or drop photos) to convert images into prompts ready to copy.
             </p>
-            <div class="analyzer-drop-actions">
-              <button type="button" class="btn btn-primary" id="analyzer-empty-upload-btn">Select Photos</button>
-              <button type="button" class="btn btn-outline" id="analyzer-empty-paste-btn">Paste Photo</button>
-            </div>
           </div>
         </div>
 
@@ -318,27 +326,19 @@
                 type="button"
                 class="attach-btn"
                 id="analyzer-attach-btn"
-                title="Upload photos"
-                aria-label="Upload photos"
+                title="Add photos"
+                aria-label="Add photos"
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M12 5v14M5 12h14"/>
                 </svg>
-              </button>
-              <button
-                type="button"
-                class="btn btn-outline btn-sm analyzer-paste-pill"
-                id="analyzer-paste-btn"
-                title="Paste photo from clipboard"
-              >
-                Paste
               </button>
               <label for="analyzer-note-input" class="sr-only">Optional focus note for analyzer</label>
               <input
                 type="text"
                 class="analyzer-note-input"
                 id="analyzer-note-input"
-                placeholder="Attach, drop, or paste photos (optional note: style/focus)..."
+                placeholder="Click + to attach photos (optional note: style/focus)..."
                 autocomplete="off"
               >
               <button type="submit" class="send-btn" id="analyzer-send-btn" aria-label="Analyze photos" disabled>
@@ -353,55 +353,75 @@
 
       <!-- PAGE 2: GALLERY (STORED PHOTOS + RECORDED VIDEOS) -->
       <main id="page-gallery" class="page page-gallery" hidden>
-        <div class="gallery-toolbar">
-          <div class="search-box">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <circle cx="11" cy="11" r="8"/>
-              <path d="M21 21l-4.35-4.35"/>
-            </svg>
-            <label for="gallery-search" class="sr-only">Filter gallery by prompt</label>
-            <input type="search" id="gallery-search" placeholder="Search photos & recorded videos by prompt...">
+        <div class="gallery-container">
+          <div class="gallery-toolbar">
+            <div class="search-box">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"/>
+                <path d="M21 21l-4.35-4.35"/>
+              </svg>
+              <label for="gallery-search" class="sr-only">Filter gallery by prompt</label>
+              <input type="search" id="gallery-search" placeholder="Search photos & recorded videos by prompt...">
+            </div>
+            <div class="gallery-toolbar-right">
+              <div class="gallery-filters" role="group" aria-label="Filter media type">
+                <button type="button" class="filter-pill active" data-filter="all">All</button>
+                <button type="button" class="filter-pill" data-filter="photo">Photos</button>
+                <button type="button" class="filter-pill" data-filter="video">Videos</button>
+              </div>
+              <span class="gallery-count-pill" id="gallery-count">0 items</span>
+            </div>
           </div>
-          <div class="gallery-filters" role="group" aria-label="Filter media type">
-            <button type="button" class="filter-pill active" data-filter="all">All</button>
-            <button type="button" class="filter-pill" data-filter="photo">Photos</button>
-            <button type="button" class="filter-pill" data-filter="video">Videos</button>
+
+          <p class="notice-banner" id="gallery-error" role="alert" hidden></p>
+
+          <div class="gallery-empty" id="gallery-empty" hidden>
+            <p class="muted">No stored photos or videos yet. Generate one to see it here.</p>
           </div>
-          <span class="muted" id="gallery-count">0 items</span>
+
+          <div class="gallery-grid" id="gallery-grid"></div>
         </div>
-
-        <p class="notice-banner" id="gallery-error" role="alert" hidden></p>
-
-        <div class="gallery-empty" id="gallery-empty" hidden>
-          <p class="muted">No stored photos or videos yet. Generate one to see it here.</p>
-        </div>
-
-        <div class="gallery-grid" id="gallery-grid"></div>
       </main>
 
       <!-- PAGE 3: USER HELP AGENT (READ-ONLY RAG Q&A, NO UPLOAD PERMISSIONS) -->
       <main id="page-help" class="page page-help" hidden>
         <div class="help-container">
           <div class="help-header-card">
-            <h2>Help Assistant</h2>
-            <p class="muted">
-              Answers strictly from administrator-uploaded documentation so responses never guess or hallucinate.
-            </p>
+            <div class="help-header-brand">
+              <img class="studio-logo" src="{{ url_for('static', filename='logo.png') }}" alt="HK DigiVerse AI Studio logo">
+              <div>
+                <h2>HK DigiVerse Help Assistant</h2>
+                <p class="muted">
+                  Answers strictly from verified admin documentation so replies stay accurate.
+                </p>
+              </div>
+            </div>
+            <div class="help-quick-btns" id="help-quick-btns">
+              <button type="button" class="help-quick-btn" data-question="What are the company prompt guidelines?">Prompt Guidelines</button>
+              <button type="button" class="help-quick-btn" data-question="How do I use Photo and Video modes?">Photo &amp; Video Guide</button>
+              <button type="button" class="help-quick-btn" data-question="How do I use the Image Analyzer?">Image Analyzer</button>
+            </div>
           </div>
 
           <div class="help-messages" id="help-messages" aria-live="polite">
-            <div class="help-bubble assistant">Ask me about workflows, prompt formatting, or team documentation. I only answer from verified admin docs.</div>
+            <div class="help-bubble assistant">Ask a question or choose a quick topic above. I only answer from verified admin docs.</div>
           </div>
 
-          <form class="help-form" id="help-form">
-            <label for="help-input" class="sr-only">Ask a question</label>
-            <input type="text" id="help-input" placeholder="Ask a question about the system or documentation..." autocomplete="off">
-            <button type="submit" class="btn btn-primary" id="help-send-btn">Ask</button>
+          <form class="composer-bar help-form" id="help-form">
+            <div class="composer-input-row">
+              <label for="help-input" class="sr-only">Ask a question</label>
+              <input type="text" id="help-input" placeholder="Ask a question about HK DigiVerse AI Studio or team docs..." autocomplete="off">
+              <button type="submit" class="send-btn" id="help-send-btn" aria-label="Ask Help Agent">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M12 19V5M5 12l7-7 7 7"/>
+                </svg>
+              </button>
+            </div>
           </form>
         </div>
       </main>
 
-      <!-- PAGE 4: ADMIN RAG DASHBOARD (ADMIN ROLE ONLY) -->
+      <!-- PAGE 4: ADMIN RAG DASHBOARD (ADMIN ROLE ONLY — FILE UPLOAD ONLY) -->
       <main id="page-admin" class="page page-admin" hidden>
         <div class="admin-container">
           <div class="admin-stats-row">
@@ -416,30 +436,35 @@
           </div>
 
           <section class="admin-panel">
-            <h2>Upload Documentation to RAG Knowledge Base</h2>
+            <h2>Upload Documentation Files</h2>
             <p class="muted">
-              Only administrators can add or remove documentation. The user Help Agent answers strictly from these documents.
+              Only administrators can upload or remove RAG knowledge files (.txt, .md, .pdf, .docx, .csv, .json).
             </p>
 
             <form id="admin-rag-form" class="admin-rag-form">
-              <div class="field">
-                <label for="rag-doc-title">Document Title</label>
-                <input type="text" id="rag-doc-title" placeholder="e.g. Employee Prompting Guidelines" required>
+              <input type="file" id="rag-doc-file" accept=".txt,.md,.markdown,.pdf,.docx,.csv,.json" hidden>
+
+              <div class="rag-dropzone" id="rag-dropzone" tabindex="0" role="button" aria-label="Choose or drop documentation file">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="17 8 12 3 7 8"/>
+                  <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+                <span class="rag-drop-title">Drop your documentation file here</span>
+                <span class="muted rag-drop-sub">Supports .txt, .md, .pdf, .docx, .csv, .json</span>
               </div>
 
-              <div class="field">
-                <label for="rag-doc-file">Upload File (.txt, .md, .pdf, .docx, .csv, .json)</label>
-                <input type="file" id="rag-doc-file" accept=".txt,.md,.markdown,.pdf,.docx,.csv,.json">
-              </div>
-
-              <div class="field">
-                <label for="rag-doc-content">Or Paste Documentation Text</label>
-                <textarea id="rag-doc-content" rows="5" placeholder="Paste rules, FAQs, troubleshooting steps, or onboarding docs..."></textarea>
+              <div class="rag-file-pill" id="rag-file-pill" hidden>
+                <span class="rag-file-name" id="rag-file-name"></span>
+                <button type="button" class="btn btn-outline btn-sm" id="rag-file-clear">Remove</button>
               </div>
 
               <p class="notice-banner" id="admin-rag-status" role="status" hidden></p>
 
-              <button type="submit" class="btn btn-primary" id="admin-rag-submit">Upload &amp; Index to RAG</button>
+              <div class="rag-form-actions">
+                <button type="button" class="btn btn-outline" id="rag-browse-btn">Choose File</button>
+                <button type="submit" class="btn btn-primary" id="admin-rag-submit">Upload &amp; Index</button>
+              </div>
             </form>
           </section>
 

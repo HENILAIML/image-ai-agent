@@ -26,6 +26,8 @@
     analyzeSeq: 0,
     analyzerFiles: [],       // [{ file, previewUrl }]
     analyzerSubmitting: false,
+    ragSelectedFile: null,
+    sidebarCollapsed: false,
     modalItem: null,
     modalDeleteConfirm: false
   };
@@ -47,6 +49,7 @@
     sidebarBackdrop: document.getElementById("sidebar-backdrop"),
     sidebarOpen: document.getElementById("sidebar-open"),
     sidebarClose: document.getElementById("sidebar-close"),
+    sidebarToggleBtn: document.getElementById("sidebar-toggle-btn"),
 
     navCreate: document.getElementById("nav-create"),
     navAnalyzer: document.getElementById("nav-analyzer"),
@@ -78,8 +81,6 @@
 
     analyzerFeed: document.getElementById("analyzer-feed"),
     analyzerEmpty: document.getElementById("analyzer-empty"),
-    analyzerEmptyUploadBtn: document.getElementById("analyzer-empty-upload-btn"),
-    analyzerEmptyPasteBtn: document.getElementById("analyzer-empty-paste-btn"),
     analyzerError: document.getElementById("analyzer-error"),
     analyzerForm: document.getElementById("analyzer-form"),
     analyzerPreviewRow: document.getElementById("analyzer-preview-row"),
@@ -87,7 +88,6 @@
     analyzerClearBtn: document.getElementById("analyzer-clear-btn"),
     analyzerFileInput: document.getElementById("analyzer-file-input"),
     analyzerAttachBtn: document.getElementById("analyzer-attach-btn"),
-    analyzerPasteBtn: document.getElementById("analyzer-paste-btn"),
     analyzerNoteInput: document.getElementById("analyzer-note-input"),
     analyzerSendBtn: document.getElementById("analyzer-send-btn"),
 
@@ -125,6 +125,7 @@
     galleryGrid: document.getElementById("gallery-grid"),
 
     helpMessages: document.getElementById("help-messages"),
+    helpQuickBtns: document.getElementById("help-quick-btns"),
     helpForm: document.getElementById("help-form"),
     helpInput: document.getElementById("help-input"),
     helpSendBtn: document.getElementById("help-send-btn"),
@@ -132,9 +133,12 @@
     adminDocCount: document.getElementById("admin-doc-count"),
     adminChunkCount: document.getElementById("admin-chunk-count"),
     adminRagForm: document.getElementById("admin-rag-form"),
-    ragDocTitle: document.getElementById("rag-doc-title"),
+    ragDropzone: document.getElementById("rag-dropzone"),
     ragDocFile: document.getElementById("rag-doc-file"),
-    ragDocContent: document.getElementById("rag-doc-content"),
+    ragFilePill: document.getElementById("rag-file-pill"),
+    ragFileName: document.getElementById("rag-file-name"),
+    ragFileClear: document.getElementById("rag-file-clear"),
+    ragBrowseBtn: document.getElementById("rag-browse-btn"),
     adminRagStatus: document.getElementById("admin-rag-status"),
     adminRagSubmit: document.getElementById("admin-rag-submit"),
     adminDocsEmpty: document.getElementById("admin-docs-empty"),
@@ -447,31 +451,26 @@
     }
   }
 
-  function buildPromptActionRow(promptText, getValueFn) {
-    const actions = document.createElement("div");
-    actions.className = "analyzer-prompt-actions";
+  function buildPromptBar(initialText, rows) {
+    const bar = document.createElement("div");
+    bar.className = "analyzer-prompt-bar";
+
+    const promptBox = document.createElement("textarea");
+    promptBox.className = "analyzer-prompt-text";
+    promptBox.rows = rows || 2;
+    promptBox.value = initialText || "";
 
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
-    copyBtn.className = "btn btn-outline btn-sm";
-    copyBtn.textContent = "Copy Prompt";
+    copyBtn.className = "btn btn-primary btn-sm analyzer-copy-btn";
+    copyBtn.textContent = "Copy";
     copyBtn.addEventListener("click", function () {
-      const text = getValueFn ? getValueFn() : promptText;
-      copyPromptText(text, copyBtn, "Copy Prompt");
+      copyPromptText(promptBox.value, copyBtn, "Copy");
     });
 
-    const pasteCreateBtn = document.createElement("button");
-    pasteCreateBtn.type = "button";
-    pasteCreateBtn.className = "btn btn-primary btn-sm";
-    pasteCreateBtn.textContent = "Paste to Generator";
-    pasteCreateBtn.addEventListener("click", function () {
-      const text = getValueFn ? getValueFn() : promptText;
-      pastePromptToCreate(text);
-    });
-
-    actions.appendChild(copyBtn);
-    actions.appendChild(pasteCreateBtn);
-    return actions;
+    bar.appendChild(promptBox);
+    bar.appendChild(copyBtn);
+    return bar;
   }
 
   function appendAnalyzerCard(stagedEntries, data, note) {
@@ -487,8 +486,8 @@
     title.className = "analyzer-card-title";
     const results = data.results || [];
     title.textContent = results.length === 1
-      ? "Analyzed 1 Photo -> Prompt"
-      : "Analyzed " + results.length + " Photos -> Prompts";
+      ? "Analyzed Photo Prompt"
+      : "Analyzed " + results.length + " Photos";
     header.appendChild(title);
     if (note) {
       const noteBadge = document.createElement("span");
@@ -505,6 +504,9 @@
       const row = document.createElement("div");
       row.className = "analyzer-item";
 
+      const media = document.createElement("div");
+      media.className = "analyzer-item-media";
+
       const img = document.createElement("img");
       img.className = "analyzer-item-thumb";
       img.alt = resItem.filename || "Analyzed photo";
@@ -512,24 +514,17 @@
         img.src = stagedEntries[idx].previewUrl;
       }
 
-      const body = document.createElement("div");
-      body.className = "analyzer-item-body";
-
       const nameEl = document.createElement("div");
       nameEl.className = "analyzer-item-name";
       nameEl.textContent = resItem.filename || ("Photo " + (idx + 1));
 
-      const promptBox = document.createElement("textarea");
-      promptBox.className = "analyzer-prompt-text";
-      promptBox.rows = 2;
-      promptBox.value = resItem.image_prompt || resItem.organized_prompt || "";
+      media.appendChild(img);
+      media.appendChild(nameEl);
 
-      body.appendChild(nameEl);
-      body.appendChild(promptBox);
-      body.appendChild(buildPromptActionRow(promptBox.value, function () { return promptBox.value; }));
+      const promptBar = buildPromptBar(resItem.image_prompt || resItem.organized_prompt || "", 2);
 
-      row.appendChild(img);
-      row.appendChild(body);
+      row.appendChild(media);
+      row.appendChild(promptBar);
       list.appendChild(row);
     });
     card.appendChild(list);
@@ -541,14 +536,8 @@
       const label = document.createElement("strong");
       label.textContent = results.length > 1 ? "Combined Prompt (All Photos)" : "Final Prompt (With Note)";
 
-      const combinedText = document.createElement("textarea");
-      combinedText.className = "analyzer-prompt-text";
-      combinedText.rows = 3;
-      combinedText.value = data.combined_prompt || "";
-
       combinedBox.appendChild(label);
-      combinedBox.appendChild(combinedText);
-      combinedBox.appendChild(buildPromptActionRow(combinedText.value, function () { return combinedText.value; }));
+      combinedBox.appendChild(buildPromptBar(data.combined_prompt || "", 2));
       card.appendChild(combinedBox);
     }
 
@@ -784,14 +773,10 @@
     els.navHelp.classList.toggle("active", route === "help");
     els.navAdmin.classList.toggle("active", route === "admin");
 
-    const titles = {
-      create: "New Generation",
-      analyzer: "Image Analyzer",
-      gallery: "Gallery",
-      help: "Help Agent",
-      admin: "Admin RAG Dashboard"
-    };
-    els.pageHeading.textContent = titles[route] || "HK DigiVerse AI Studio";
+    if (els.pageHeading) {
+      els.pageHeading.textContent = "";
+      els.pageHeading.hidden = true;
+    }
 
     if (route === "gallery") {
       showNotice(els.galleryError, "");
@@ -1734,42 +1719,46 @@
     }
   }
 
+  function setRagSelectedFile(file) {
+    if (!file) {
+      clearRagSelectedFile();
+      return;
+    }
+    state.ragSelectedFile = file;
+    if (els.ragFileName) els.ragFileName.textContent = file.name;
+    if (els.ragFilePill) els.ragFilePill.hidden = false;
+    showNotice(els.adminRagStatus, "");
+  }
+
+  function clearRagSelectedFile() {
+    state.ragSelectedFile = null;
+    if (els.ragDocFile) els.ragDocFile.value = "";
+    if (els.ragFileName) els.ragFileName.textContent = "";
+    if (els.ragFilePill) els.ragFilePill.hidden = true;
+  }
+
   async function submitAdminDoc(e) {
     e.preventDefault();
     if (state.role !== "admin") return;
 
-    const title = els.ragDocTitle.value.trim();
-    const content = els.ragDocContent.value.trim();
-    const file = els.ragDocFile.files && els.ragDocFile.files[0];
-
-    if (!file && !content) {
-      showNotice(els.adminRagStatus, "Upload a documentation file or paste text content.");
+    const file = state.ragSelectedFile || (els.ragDocFile && els.ragDocFile.files && els.ragDocFile.files[0]);
+    if (!file) {
+      showNotice(els.adminRagStatus, "Choose or drop a documentation file first.");
       return;
     }
 
     els.adminRagSubmit.disabled = true;
-    showNotice(els.adminRagStatus, "Indexing documentation...");
+    showNotice(els.adminRagStatus, "Uploading & indexing documentation...");
 
     try {
-      let res;
-      if (file) {
-        const fd = new FormData();
-        fd.append("title", title);
-        fd.append("file", file, file.name);
-        res = await fetch("/api/admin/rag/documents", {
-          method: "POST",
-          headers: authHeaders(),
-          credentials: "same-origin",
-          body: fd
-        });
-      } else {
-        res = await fetch("/api/admin/rag/documents", {
-          method: "POST",
-          headers: authHeaders({ "Content-Type": "application/json" }),
-          credentials: "same-origin",
-          body: JSON.stringify({ title: title, content: content })
-        });
-      }
+      const fd = new FormData();
+      fd.append("file", file, file.name);
+      const res = await fetch("/api/admin/rag/documents", {
+        method: "POST",
+        headers: authHeaders(),
+        credentials: "same-origin",
+        body: fd
+      });
 
       if (res.status === 401) {
         clearSession();
@@ -1781,7 +1770,7 @@
         return;
       }
 
-      els.adminRagForm.reset();
+      clearRagSelectedFile();
       showNotice(els.adminRagStatus, "Indexed \"" + data.title + "\" (" + data.chunk_count + " chunks).");
       await loadAdminDocs();
     } catch (_err) {
@@ -1873,6 +1862,9 @@
     els.sidebarOpen.addEventListener("click", openMobileSidebar);
     els.sidebarClose.addEventListener("click", closeMobileSidebar);
     els.sidebarBackdrop.addEventListener("click", closeMobileSidebar);
+    if (els.sidebarToggleBtn) {
+      els.sidebarToggleBtn.addEventListener("click", toggleSidebar);
+    }
 
     els.navCreate.addEventListener("click", startNewGeneration);
     els.navAnalyzer.addEventListener("click", function () { setRoute("analyzer"); });
@@ -1938,13 +1930,11 @@
     els.refClearBtn.addEventListener("click", clearReferenceImage);
 
     // Image Analyzer listeners
-    [els.analyzerAttachBtn, els.analyzerEmptyUploadBtn].forEach(function (btn) {
-      if (btn) {
-        btn.addEventListener("click", function () {
-          els.analyzerFileInput.click();
-        });
-      }
-    });
+    if (els.analyzerAttachBtn) {
+      els.analyzerAttachBtn.addEventListener("click", function () {
+        els.analyzerFileInput.click();
+      });
+    }
 
     if (els.analyzerFileInput) {
       els.analyzerFileInput.addEventListener("change", function () {
@@ -1960,12 +1950,6 @@
         clearAnalyzerFiles(true);
       });
     }
-
-    [els.analyzerPasteBtn, els.analyzerEmptyPasteBtn].forEach(function (btn) {
-      if (btn) {
-        btn.addEventListener("click", pastePhotoFromClipboard);
-      }
-    });
 
     [els.analyzerForm, els.pageAnalyzer].forEach(function (dropTarget) {
       if (!dropTarget) return;
@@ -2057,7 +2041,62 @@
       });
     });
 
+    if (els.helpQuickBtns) {
+      els.helpQuickBtns.addEventListener("click", function (e) {
+        const btn = e.target.closest(".help-quick-btn");
+        if (!btn) return;
+        const q = (btn.dataset.question || btn.textContent || "").trim();
+        if (!q) return;
+        els.helpInput.value = q;
+        els.helpForm.requestSubmit();
+      });
+    }
+
     els.helpForm.addEventListener("submit", submitHelpQuestion);
+
+    if (els.ragBrowseBtn && els.ragDocFile) {
+      els.ragBrowseBtn.addEventListener("click", function () {
+        els.ragDocFile.click();
+      });
+    }
+    if (els.ragDropzone && els.ragDocFile) {
+      els.ragDropzone.addEventListener("click", function () {
+        els.ragDocFile.click();
+      });
+      els.ragDropzone.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          els.ragDocFile.click();
+        }
+      });
+      els.ragDropzone.addEventListener("dragover", function (e) {
+        e.preventDefault();
+        els.ragDropzone.classList.add("drag-over");
+      });
+      els.ragDropzone.addEventListener("dragleave", function (e) {
+        if (e.target === els.ragDropzone) {
+          els.ragDropzone.classList.remove("drag-over");
+        }
+      });
+      els.ragDropzone.addEventListener("drop", function (e) {
+        e.preventDefault();
+        els.ragDropzone.classList.remove("drag-over");
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) {
+          setRagSelectedFile(file);
+        }
+      });
+    }
+    if (els.ragDocFile) {
+      els.ragDocFile.addEventListener("change", function () {
+        const file = els.ragDocFile.files && els.ragDocFile.files[0];
+        setRagSelectedFile(file || null);
+      });
+    }
+    if (els.ragFileClear) {
+      els.ragFileClear.addEventListener("click", clearRagSelectedFile);
+    }
+
     els.adminRagForm.addEventListener("submit", submitAdminDoc);
 
     els.modalClose.addEventListener("click", closeModal);
@@ -2141,7 +2180,24 @@
     applyTheme(state.theme === "white" ? "black" : "white");
   }
 
+  function applySidebarCollapsed(collapsed) {
+    state.sidebarCollapsed = Boolean(collapsed);
+    if (els.workspaceShell) {
+      els.workspaceShell.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
+    }
+    if (els.sidebarToggleBtn) {
+      els.sidebarToggleBtn.setAttribute("aria-expanded", String(!state.sidebarCollapsed));
+      els.sidebarToggleBtn.setAttribute("aria-label", state.sidebarCollapsed ? "Show sidebar" : "Hide sidebar");
+      els.sidebarToggleBtn.title = state.sidebarCollapsed ? "Show sidebar" : "Hide sidebar (full screen)";
+    }
+  }
+
+  function toggleSidebar() {
+    applySidebarCollapsed(!state.sidebarCollapsed);
+  }
+
   applyTheme(state.theme);
+  applySidebarCollapsed(false);
   bindEvents();
   checkSession();
 })();

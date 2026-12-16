@@ -108,6 +108,7 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert "page-analyzer" in html
     assert "analyzer-file-input" in html
     assert "analyzer-send-btn" in html
+    assert "sidebar-toggle-btn" in html
     assert "google-login-btn" in html
     assert "/auth/google" in html
 
