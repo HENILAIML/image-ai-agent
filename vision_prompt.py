@@ -1,149 +1,12 @@
-"""Converts reference images into descriptive prompts and organizes them with user text."""
+"""Lightweight pixel/text reference image prompt organizer (no extra vision model loaded)."""
 import base64
 from io import BytesIO
 import re
-import threading
 
 import numpy as np
 from PIL import Image
 
-import config
-
-_caption_lock = threading.Lock()
-_captioner = {
-    "loaded": False,
-    "loading": False,
-    "failed": False,
-    "error": "",
-    "processor": None,
-    "model": None,
-    "device": "cpu",
-}
-
 _DATA_URI_RE = re.compile(r"data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+")
-
-
-def _aux_models_enabled() -> bool:
-    """Return True when real vision captioning should load (normal mode or LOAD_AUX_MODELS=1)."""
-    import os
-    return (not config.MOCK_MODEL) or os.environ.get("LOAD_AUX_MODELS", "").lower() in ("1", "true", "yes")
-
-
-def get_analyzer_status() -> dict:
-    """Return current status of the image analyzer vision captioner."""
-    model_id = (config.CAPTION_MODEL or "").strip()
-    disabled = not model_id or model_id.lower() in ("none", "off", "disabled")
-    with _caption_lock:
-        loaded = bool(_captioner["loaded"] and _captioner["model"] is not None)
-        loading = bool(_captioner["loading"])
-        failed = bool(_captioner["failed"])
-        err = _captioner["error"]
-
-    if not _aux_models_enabled():
-        status = "mock"
-    elif disabled:
-        status = "disabled"
-    elif loaded:
-        status = "ready"
-    elif loading:
-        status = "loading"
-    elif failed:
-        status = "error"
-    else:
-        status = "idle"
-
-    return {
-        "status": status,
-        "model": model_id,
-        "caption_loaded": loaded,
-        "mock_mode": not _aux_models_enabled(),
-        "error": err,
-    }
-
-
-def _load_captioner(force_retry: bool = False):
-    """Lazy-load BLIP image captioner once; falls back cleanly if unavailable or disabled."""
-    model_id = (config.CAPTION_MODEL or "").strip()
-    if (not _aux_models_enabled()) or not model_id or model_id.lower() in ("none", "off", "disabled"):
-        return None, None, "cpu"
-
-    with _caption_lock:
-        if _captioner["loaded"] and _captioner["model"] is not None:
-            return _captioner["processor"], _captioner["model"], _captioner["device"]
-        if force_retry:
-            _captioner["failed"] = False
-            _captioner["error"] = ""
-        if _captioner["failed"]:
-            return None, None, "cpu"
-        _captioner["loading"] = True
-
-    try:
-        import torch
-        from transformers import BlipForConditionalGeneration, BlipProcessor
-
-        try:
-            processor = BlipProcessor.from_pretrained(model_id, local_files_only=True)
-            model = BlipForConditionalGeneration.from_pretrained(model_id, local_files_only=True)
-        except Exception:
-            processor = BlipProcessor.from_pretrained(model_id)
-            model = BlipForConditionalGeneration.from_pretrained(model_id)
-
-        # Keep BLIP on CPU unless GPU has ample VRAM so FLUX.2 keeps GPU memory headroom.
-        device = "cpu"
-        if torch.cuda.is_available():
-            vram_gb = torch.cuda.get_device_properties(0).total_memory / 1024**3
-            if vram_gb >= 20:
-                device = "cuda"
-        model.to(device)
-        model.eval()
-
-        with _caption_lock:
-            _captioner.update(
-                loaded=True,
-                loading=False,
-                failed=False,
-                error="",
-                processor=processor,
-                model=model,
-                device=device,
-            )
-        return processor, model, device
-    except Exception as exc:
-        with _caption_lock:
-            _captioner["loading"] = False
-            _captioner["failed"] = True
-            _captioner["error"] = f"{type(exc).__name__}: {exc}"
-        return None, None, "cpu"
-
-
-def preload_captioner(force_retry: bool = False) -> dict:
-    """Load the image analyzer vision model on demand and return its status."""
-    _load_captioner(force_retry=force_retry)
-    return get_analyzer_status()
-
-
-def start_loading() -> None:
-    """Start loading the image analyzer vision model in the background at server boot."""
-    if _aux_models_enabled():
-        threading.Thread(target=preload_captioner, daemon=True).start()
-
-
-def _caption_with_blip(image: Image.Image) -> str:
-    """Generate a natural-language caption of the image using BLIP if available."""
-    processor, model, device = _load_captioner()
-    if processor is None or model is None:
-        return ""
-    try:
-        import torch
-
-        inputs = processor(images=image, text="a detailed visual scene of", return_tensors="pt").to(device)
-        with torch.no_grad():
-            out = model.generate(**inputs, max_new_tokens=48, num_beams=3)
-        caption = processor.decode(out[0], skip_special_tokens=True).strip()
-        caption = re.sub(r"^a detailed visual scene of\s*", "", caption, flags=re.IGNORECASE).strip()
-        return caption
-    except Exception:
-        return ""
 
 
 def _analyze_visual_traits(image: Image.Image) -> str:
@@ -198,12 +61,9 @@ def _analyze_visual_traits(image: Image.Image) -> str:
 
 
 def describe_image(image: Image.Image) -> str:
-    """Convert a reference PIL image into a clean descriptive prompt."""
+    """Convert a reference PIL image into a clean descriptive prompt using pixel cues."""
     rgb = image.convert("RGB")
-    caption = _caption_with_blip(rgb)
     traits = _analyze_visual_traits(rgb)
-    if caption:
-        return f"{caption}, {traits}"
     return f"subject and composition matching the reference image, {traits}"
 
 
@@ -270,48 +130,4 @@ def organize_prompt(user_prompt: str, image: Image.Image | None) -> dict:
         "user_prompt": clean_user,
         "image_prompt": image_desc,
         "organized_prompt": organized,
-    }
-
-
-def analyze_images_to_prompts(
-    named_images: list[tuple[str, Image.Image]],
-    note: str = "",
-) -> dict:
-    """Convert one or more uploaded images into individual prompts plus a combined prompt."""
-    clean_note = re.sub(r"\s+", " ", (note or "").strip())
-    results = []
-    descriptions = []
-
-    for idx, (filename, img) in enumerate(named_images, start=1):
-        desc = describe_image(img)
-        organized = organize_prompt(clean_note, img)["organized_prompt"]
-        results.append({
-            "index": idx,
-            "filename": filename or f"photo_{idx}.png",
-            "image_prompt": desc,
-            "organized_prompt": organized,
-        })
-        descriptions.append(desc)
-
-    if not results:
-        return {"results": [], "combined_prompt": clean_note}
-
-    if len(results) == 1:
-        combined = results[0]["organized_prompt"]
-    else:
-        parts = [f"Photo {r['index']} ({r['image_prompt']})" for r in results]
-        joined = "; ".join(parts)
-        if clean_note:
-            combined = f"{clean_note}, combining references: {joined}, cohesive composition, high detail"
-        else:
-            combined = f"unified scene combining references: {joined}, cohesive composition, high detail"
-
-    st = get_analyzer_status()
-    return {
-        "results": results,
-        "combined_prompt": combined,
-        "caption_loaded": st["caption_loaded"],
-        "analyzer_status": st["status"],
-        "model": st["model"],
-        "model_error": st["error"],
     }

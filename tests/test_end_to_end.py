@@ -98,30 +98,18 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert "media-video-btn" in html
     assert 'id="media-photo-btn" data-media="photo" aria-pressed="true"' in html
     assert "clear-prompt-btn" in html
-    assert "analyzer-status-bar" in html
-    assert "analyzer-load-btn" in html
-    assert "help-status-bar" in html
-    assert "help-load-btn" in html
     assert "queue-strip" in html
-    assert "nav-admin" in html
-    assert "nav-help" in html
-    assert "page-admin" in html
-    assert "page-help" in html
+    assert "nav-admin" not in html
+    assert "nav-help" not in html
+    assert "nav-analyzer" not in html
+    assert "page-admin" not in html
+    assert "page-help" not in html
+    assert "page-analyzer" not in html
+    assert "analyzer-status-bar" not in html
+    assert "help-status-bar" not in html
     assert "theme-toggle-btn" in html
     assert "auth-theme-btn" in html
-    assert "ref-use-prompt-btn" in html
-    assert "ref-copy-prompt-btn" in html
-    assert "nav-analyzer" in html
-    assert "page-analyzer" in html
-    assert "analyzer-file-input" in html
-    assert "analyzer-send-btn" in html
     assert "sidebar-toggle-btn" in html
-    assert "rag-dropzone" in html
-    assert "help-quick-btns" in html
-    assert "rag-doc-title" not in html
-    assert "rag-doc-content" not in html
-    assert "analyzer-empty-upload-btn" not in html
-    assert "analyzer-paste-btn" not in html
     assert "google-login-btn" in html
     assert "/auth/google" in html
     assert "status-pill" not in html
@@ -132,8 +120,9 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     hjson = health.get_json()
     assert hjson["db"] == "ok"
     assert "models" in hjson
-    assert "image_analyzer" in hjson["models"]
-    assert "help_agent" in hjson["models"]
+    assert "generator" in hjson["models"]
+    assert "image_analyzer" not in hjson["models"]
+    assert "help_agent" not in hjson["models"]
 
     css = client.get("/static/style.css").get_data(as_text=True)
     assert "--bg: #000000" in css
@@ -146,8 +135,6 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     js_text = js_res.get_data(as_text=True)
     assert "autoResizeTextarea" in js_text
     assert "copyPromptText" in js_text
-    assert "buildPromptBar" in js_text
-    assert "submitAnalyzer" in js_text
     assert "downloadMediaFile" in js_text
     assert "deleteJobById" in js_text
     assert "createEyeSvg" in js_text
@@ -708,13 +695,13 @@ def test_13_video_generation_recording_and_gallery_playback(client):
     assert missing_media.status_code == 400
     assert "Photo or Video" in missing_media.get_json()["error"]
 
-    # Generate recorded WebM video
+    # Generate recorded 10-second WebM video
     res = client.post("/api/generate", json={"prompt": "kinetic monochrome spheres", "media_type": "video"})
     assert res.status_code == 200
     rec = res.get_json()
     assert rec["media_type"] == "video"
     assert rec["file"].endswith(".webm")
-    assert rec["duration_sec"] >= 1.0
+    assert rec["duration_sec"] == 10.0
 
     vid_path = config.OUTPUT_DIR / rec["file"]
     assert vid_path.is_file()
@@ -727,7 +714,7 @@ def test_13_video_generation_recording_and_gallery_playback(client):
             break
         frame_count += 1
     cap.release()
-    assert frame_count >= 12
+    assert frame_count == 120
 
     with client.get(f"/outputs/{rec['file']}") as stream_res:
         assert stream_res.status_code == 200
@@ -830,174 +817,28 @@ def test_15_ram_preflight_and_flux_error_messages(client, monkeypatch):
     assert "did not return an image" in empty_err.get_json()["error"]
 
 
-def test_16_admin_rag_dashboard_user_permissions_and_grounded_help(client):
-    # 1. Seeded user1 has role 'user' and CANNOT access Admin RAG routes
-    u_login = client.post("/api/login", json={"username": "user1", "password": "user1234"})
-    assert u_login.status_code == 200
-    assert u_login.get_json()["role"] == "user"
-    assert client.get("/api/me").get_json()["role"] == "user"
+def test_16_image_generation_only_routes_removed(client):
+    client.post("/api/register", json={"username": "genonly", "password": "pass123"})
 
-    assert client.get("/api/admin/rag/documents").status_code == 403
-    assert client.post("/api/admin/rag/documents", json={"title": "Hack", "content": "Nope"}).status_code == 403
-
-    # Help Agent refuses to hallucinate when RAG store has no docs
-    no_docs_help = client.post("/api/help", json={"question": "What is the logo policy?"}).get_json()
-    assert no_docs_help["grounded"] is False
-    assert no_docs_help["sources"] == []
-
-    # 2. Seeded admin logs in and uploads documentation to RAG
-    client.post("/api/logout")
-    a_login = client.post("/api/login", json={"username": "admin", "password": "admin1234"})
-    assert a_login.status_code == 200
-    assert a_login.get_json()["role"] == "admin"
-
-    doc_res = client.post(
+    for path in (
+        "/api/analyzer/status",
+        "/api/help/status",
         "/api/admin/rag/documents",
-        data={
-            "title": "Studio Guidelines",
-            "file": (BytesIO(b"All company banners must use monochrome lighting and include the studio emblem in the top corner."), "guide.md"),
-        },
-        content_type="multipart/form-data",
-    )
-    assert doc_res.status_code == 201
-    doc_id = doc_res.get_json()["doc_id"]
+    ):
+        assert client.get(path).status_code == 404
 
-    docs_list = client.get("/api/admin/rag/documents").get_json()
-    assert docs_list["total_documents"] == 1
-    assert docs_list["total_chunks"] >= 1
-
-    # 3. Normal user queries Help Agent -> gets grounded answer with source, refuses unrelated topic
-    client.post("/api/logout")
-    client.post("/api/login", json={"username": "user1", "password": "user1234"})
-
-    grounded = client.post("/api/help", json={"question": "How should company banners be styled?"}).get_json()
-    assert grounded["grounded"] is True
-    assert "Studio Guidelines" in grounded["sources"]
-    assert "monochrome lighting" in grounded["answer"]
-
-    ungrounded = client.post("/api/help", json={"question": "How do I configure Kubernetes quantum rockets?"}).get_json()
-    assert ungrounded["grounded"] is False
-    assert ungrounded["sources"] == []
-
-    # 4. Admin verifies file upload without explicit title and deletes docs -> Help Agent no longer answers from deleted doc
-    client.post("/api/logout")
-    client.post("/api/login", json={"username": "admin", "password": "admin1234"})
-
-    auto_res = client.post(
-        "/api/admin/rag/documents",
-        data={"file": (BytesIO(b"Prompt lengths support up to 4000 characters."), "prompt_rules.txt")},
-        content_type="multipart/form-data",
-    )
-    assert auto_res.status_code == 201
-    assert auto_res.get_json()["title"] == "prompt_rules"
-    auto_id = auto_res.get_json()["doc_id"]
-    assert client.delete(f"/api/admin/rag/documents/{auto_id}").status_code == 200
-
-    assert client.delete(f"/api/admin/rag/documents/{doc_id}").status_code == 200
-    assert client.get("/api/admin/rag/documents").get_json()["total_documents"] == 0
-
-
-def test_17_analyze_image_endpoint_and_dedup(client):
-    img_bytes = _make_png_bytes(color=(15, 15, 15), size=(200, 200))
-
-    # Unauthenticated blocked
-    assert client.post("/api/analyze-image").status_code == 401
-
-    client.post("/api/register", json={"username": "analyzer", "password": "pass123"})
-
-    # Multipart image upload returns converted prompt immediately
-    res = client.post(
+    for path in (
         "/api/analyze-image",
-        data={"image": (BytesIO(img_bytes), "drop.png")},
-        content_type="multipart/form-data",
-    )
-    assert res.status_code == 200
-    analyzed = res.get_json()["image_prompt"]
-    assert "monochrome" in analyzed
-
-    # Invalid image rejected
-    assert client.post(
-        "/api/analyze-image",
-        data={"image": (BytesIO(b"bad"), "bad.png")},
-        content_type="multipart/form-data",
-    ).status_code == 400
-
-    # When user keeps/uses the analyzed prompt directly with the image attached, it does not duplicate
-    gen = client.post(
-        "/api/generate",
-        data={"prompt": analyzed, "image": (BytesIO(img_bytes), "drop.png"), "media_type": "photo"},
-        content_type="multipart/form-data",
-    )
-    assert gen.status_code == 200
-    data = gen.get_json()
-    assert data["prompt"] == analyzed
-
-
-def test_18_multi_photo_analyzer_page_and_api(client):
-    img_dark = _make_png_bytes(color=(15, 15, 15), size=(160, 160))
-    img_bright = _make_png_bytes(color=(230, 180, 90), size=(160, 160))
-
-    assert client.post("/api/analyze-images").status_code == 401
-    client.post("/api/register", json={"username": "multianalyze", "password": "pass123"})
-
-    # Reject empty request
-    assert client.post("/api/analyze-images", data={}, content_type="multipart/form-data").status_code == 400
-
-    # Reject >8 photos
-    too_many = [("images", (BytesIO(img_dark), f"p{i}.png")) for i in range(9)]
-    assert client.post(
         "/api/analyze-images",
-        data=dict(images=[item[1] for item in too_many]),
-        content_type="multipart/form-data",
-    ).status_code == 400
-
-    # Multi-photo analysis returns per-photo prompts + combined prompt incorporating optional note
-    res = client.post(
-        "/api/analyze-images",
-        data={
-            "note": "cinematic product shot",
-            "images": [
-                (BytesIO(img_dark), "dark.png"),
-                (BytesIO(img_bright), "warm.png"),
-            ],
-        },
-        content_type="multipart/form-data",
-    )
-    assert res.status_code == 200
-    payload = res.get_json()
-    assert payload["count"] == 2
-    assert len(payload["results"]) == 2
-    assert payload["results"][0]["filename"] == "dark.png"
-    assert payload["results"][1]["filename"] == "warm.png"
-    assert "monochrome" in payload["results"][0]["image_prompt"]
-    assert "cinematic product shot" in payload["combined_prompt"]
-    assert "Photo 1" in payload["combined_prompt"]
-    assert "Photo 2" in payload["combined_prompt"]
+        "/api/analyzer/load",
+        "/api/help",
+        "/api/help/load",
+    ):
+        assert client.post(path, json={}).status_code == 404
 
 
-def test_19_delete_job_and_analyzer_status(client):
-    assert client.get("/api/analyzer/status").status_code == 401
-    assert client.post("/api/analyzer/load").status_code == 401
-    assert client.get("/api/help/status").status_code == 401
-    assert client.post("/api/help/load").status_code == 401
-
+def test_17_delete_job_endpoint(client):
     client.post("/api/register", json={"username": "jobdel", "password": "pass123"})
-
-    st = client.get("/api/analyzer/status")
-    assert st.status_code == 200
-    assert st.get_json()["status"] == "mock"
-
-    load_res = client.post("/api/analyzer/load")
-    assert load_res.status_code == 200
-    assert load_res.get_json()["mock_mode"] is True
-
-    hst = client.get("/api/help/status")
-    assert hst.status_code == 200
-    assert hst.get_json()["status"] == "mock"
-
-    hload_res = client.post("/api/help/load")
-    assert hload_res.status_code == 200
-    assert hload_res.get_json()["mock_mode"] is True
 
     j_res = client.post("/api/jobs", json={"prompt": "delete me", "media_type": "photo"})
     assert j_res.status_code == 202

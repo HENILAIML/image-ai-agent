@@ -1,4 +1,4 @@
-"""Web app: user & admin auth, Google OAuth, Photo/Video queue, Admin RAG, and Help Agent."""
+"""Web app: user auth, Google OAuth, Photo/Video generation queue, and Gallery."""
 from io import BytesIO
 from pathlib import Path
 import secrets
@@ -12,7 +12,6 @@ import auth
 import config
 import db
 import model_loader
-import rag
 from generator import (
     delete_image,
     delete_job,
@@ -24,14 +23,7 @@ from generator import (
     stop_job,
     user_owns_file,
 )
-from vision_prompt import (
-    analyze_images_to_prompts,
-    describe_image,
-    extract_embedded_image,
-    get_analyzer_status,
-    preload_captioner,
-    start_loading as start_analyzer_loading,
-)
+from vision_prompt import extract_embedded_image
 
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
@@ -69,8 +61,6 @@ def index():
 def health():
     db_ok = db.check_db_health()
     state = model_loader.get_state()
-    analyzer = get_analyzer_status()
-    helper = rag.get_help_model_status()
     code = 200 if db_ok else 503
     payload = {
         "status": "ok" if db_ok else "degraded",
@@ -86,8 +76,6 @@ def health():
                 "model": state.get("model", config.MODEL_PATH),
                 "mock_mode": state.get("mock_mode", config.MOCK_MODEL),
             },
-            "image_analyzer": analyzer,
-            "help_agent": helper,
         },
     }
     note = db.get_fallback_reason()
@@ -244,94 +232,6 @@ def _parse_generate_request(default_media: str = "photo"):
     return prompt, ref_image, media_type
 
 
-@app.get("/api/analyzer/status")
-@auth.login_required
-def analyzer_status():
-    return jsonify(get_analyzer_status())
-
-
-@app.post("/api/analyzer/load")
-@auth.login_required
-def analyzer_load():
-    status = preload_captioner(force_retry=True)
-    return jsonify(status), (200 if status["status"] != "error" else 503)
-
-
-@app.post("/api/analyze-image")
-@auth.login_required
-def analyze_image():
-    ref_image = None
-    if request.content_type and "multipart/form-data" in request.content_type:
-        uploaded = request.files.get("image")
-        if uploaded and uploaded.filename:
-            try:
-                ref_image = _decode_uploaded_image(uploaded)
-            except ValueError as err:
-                return jsonify({"error": str(err)}), 400
-    else:
-        data = request.get_json(silent=True) or {}
-        image_data = (data.get("image_data") or "").strip()
-        if image_data:
-            _, ref_image = extract_embedded_image(image_data)
-
-    if ref_image is None:
-        return jsonify({"error": "Attach or drop a valid image to analyze."}), 400
-
-    prompt_desc = describe_image(ref_image)
-    st = get_analyzer_status()
-    return jsonify({
-        "image_prompt": prompt_desc,
-        "caption_loaded": st["caption_loaded"],
-        "analyzer_status": st["status"],
-        "model_error": st["error"],
-    })
-
-
-@app.post("/api/analyze-images")
-@auth.login_required
-def analyze_images():
-    named_images = []
-    note = ""
-
-    if request.content_type and "multipart/form-data" in request.content_type:
-        note = (request.form.get("note") or "").strip()
-        files = request.files.getlist("images") or request.files.getlist("image")
-        if len(files) > 8:
-            return jsonify({"error": "Upload at most 8 photos at once."}), 400
-        for idx, uploaded in enumerate(files, start=1):
-            if not uploaded or not uploaded.filename:
-                continue
-            try:
-                img = _decode_uploaded_image(uploaded)
-            except ValueError as err:
-                return jsonify({"error": str(err)}), 400
-            named_images.append((uploaded.filename or f"photo_{idx}.png", img))
-    else:
-        data = request.get_json(silent=True) or {}
-        note = (data.get("note") or "").strip()
-        raw_items = data.get("images")
-        if raw_items is None and data.get("image_data"):
-            raw_items = [data.get("image_data")]
-        if isinstance(raw_items, list):
-            if len(raw_items) > 8:
-                return jsonify({"error": "Upload at most 8 photos at once."}), 400
-            for idx, item in enumerate(raw_items, start=1):
-                raw_uri = (item or "").strip() if isinstance(item, str) else ""
-                if not raw_uri:
-                    continue
-                _, img = extract_embedded_image(raw_uri)
-                if img is None:
-                    return jsonify({"error": f"Photo {idx} is invalid or corrupted."}), 400
-                named_images.append((f"photo_{idx}.png", img))
-
-    if not named_images:
-        return jsonify({"error": "Attach or drop at least one valid photo to analyze."}), 400
-
-    analysis = analyze_images_to_prompts(named_images, note=note)
-    analysis["count"] = len(analysis["results"])
-    return jsonify(analysis)
-
-
 @app.post("/api/generate")
 @auth.login_required
 def generate():
@@ -440,90 +340,10 @@ def outputs(filename):
     )
 
 
-# ---------------- HELP AGENT (USER + ADMIN) ----------------
-
-@app.get("/api/help/status")
-@auth.login_required
-def help_status():
-    return jsonify(rag.get_help_model_status())
-
-
-@app.post("/api/help/load")
-@auth.login_required
-def help_load():
-    status = rag.preload_help_model(force_retry=True)
-    return jsonify(status), (200 if status["status"] != "error" else 503)
-
-
-@app.post("/api/help")
-@auth.login_required
-def help_ask():
-    data = request.get_json(silent=True) or {}
-    question = (data.get("question") or "").strip()
-    try:
-        result = rag.answer_help_question(question)
-        return jsonify(result)
-    except ValueError as err:
-        return jsonify({"error": str(err)}), 400
-
-
-# ---------------- ADMIN RAG DASHBOARD (ADMIN ONLY) ----------------
-
-@app.get("/api/admin/rag/documents")
-@auth.admin_required
-def admin_list_docs():
-    docs = db.list_rag_documents()
-    total_chunks = sum(d.get("chunk_count", 0) for d in docs)
-    return jsonify({"documents": docs, "total_documents": len(docs), "total_chunks": total_chunks})
-
-
-@app.post("/api/admin/rag/documents")
-@auth.admin_required
-def admin_upload_doc():
-    title = ""
-    filename = ""
-    content_text = ""
-
-    if request.content_type and "multipart/form-data" in request.content_type:
-        title = (request.form.get("title") or "").strip()
-        pasted = (request.form.get("content") or "").strip()
-        uploaded = request.files.get("file")
-        if uploaded and uploaded.filename:
-            filename = uploaded.filename
-            try:
-                content_text = rag.extract_text_from_file(filename, uploaded.read())
-            except ValueError as err:
-                return jsonify({"error": str(err)}), 400
-        elif pasted:
-            content_text = pasted
-    else:
-        data = request.get_json(silent=True) or {}
-        title = (data.get("title") or "").strip()
-        content_text = (data.get("content") or "").strip()
-        filename = (data.get("filename") or "").strip()
-
-    try:
-        doc = rag.add_document(title=title, content_text=content_text, filename=filename, uploaded_by=g.current_user)
-        return jsonify(doc), 201
-    except ValueError as err:
-        return jsonify({"error": str(err)}), 400
-
-
-@app.delete("/api/admin/rag/documents/<doc_id>")
-@auth.admin_required
-def admin_delete_doc(doc_id):
-    if not db.delete_rag_document(doc_id):
-        return jsonify({"error": "Document not found."}), 404
-    return jsonify({"ok": True, "doc_id": doc_id})
-
-
 if __name__ == "__main__":
     print(
-        f"[Startup] Generator={config.MODEL_PATH} (MOCK_MODEL={int(config.MOCK_MODEL)}) | "
-        f"ImageAnalyzer={config.CAPTION_MODEL} | HelpAgent={config.RAG_EMBEDDING_MODEL}",
+        f"[Startup] Generator={config.MODEL_PATH} (MOCK_MODEL={int(config.MOCK_MODEL)})",
         flush=True,
     )
     model_loader.start_loading()
-    start_analyzer_loading()
-    rag.start_loading()
     app.run(host=config.HOST, port=config.PORT, threaded=True, load_dotenv=False)
