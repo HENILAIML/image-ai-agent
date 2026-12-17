@@ -373,12 +373,12 @@ def outputs(filename):
         return jsonify({"error": "Media file not found."}), 404
     as_attachment = request.args.get("download") == "1"
     mime = "video/webm" if safe_name.lower().endswith(".webm") else "image/png"
-    data = target.read_bytes()
     return send_file(
-        BytesIO(data),
+        target,
         mimetype=mime,
         as_attachment=as_attachment,
         download_name=safe_name,
+        conditional=True,
     )
 
 

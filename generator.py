@@ -195,8 +195,11 @@ def _render_video_webm(
     rgb_base = base_image.convert("RGB").resize((vw, vh), Image.Resampling.LANCZOS)
     src = np.asarray(rgb_base)
 
-    writer = cv2.VideoWriter(str(out_path), cv2.VideoWriter_fourcc(*"VP80"), fps, (vw, vh))
+    tmp_path = out_path.with_name(f".tmp_{out_path.name}")
+    writer = cv2.VideoWriter(str(tmp_path), cv2.VideoWriter_fourcc(*"VP80"), fps, (vw, vh))
     if not writer.isOpened():
+        if tmp_path.is_file():
+            tmp_path.unlink(missing_ok=True)
         raise RuntimeError("Video encoder failed to initialize WebM VideoWriter.")
 
     try:
@@ -230,11 +233,14 @@ def _render_video_webm(
             writer.write(frame_bgr)
     except Exception:
         writer.release()
+        if tmp_path.is_file():
+            tmp_path.unlink(missing_ok=True)
         if out_path.is_file():
             out_path.unlink(missing_ok=True)
         raise
 
     writer.release()
+    tmp_path.replace(out_path)
     return vw, vh, round(total_frames / fps, 1)
 
 
