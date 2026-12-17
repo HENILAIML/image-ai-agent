@@ -123,7 +123,6 @@
     modalDownloadBtn: document.getElementById("modal-download-btn"),
     modalDeleteBtn: document.getElementById("modal-delete-btn"),
 
-    assistantOpenBtn: document.getElementById("assistant-open-btn"),
     assistantModal: document.getElementById("assistant-modal"),
     assistantClose: document.getElementById("assistant-close"),
     assistantSelectedLabel: document.getElementById("assistant-selected-label"),
@@ -2011,9 +2010,6 @@
       await deleteImageByFile(state.modalItem.file);
     });
 
-    if (els.assistantOpenBtn) {
-      els.assistantOpenBtn.addEventListener("click", openAssistantModal);
-    }
     if (els.assistantClose) {
       els.assistantClose.addEventListener("click", closeAssistantModal);
     }

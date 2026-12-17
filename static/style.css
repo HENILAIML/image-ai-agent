@@ -1924,12 +1924,6 @@ a:focus-visible {
   gap: 8px;
 }
 
-.assistant-open-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .sharp-prompt-btn {
   border: 1px solid var(--border);
   font-size: 0.74rem;

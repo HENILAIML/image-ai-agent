@@ -100,7 +100,7 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert "duration-toggle" in html
     assert "Max 10s" in html
     assert "sharp-video-prompt-btn" in html
-    assert "assistant-open-btn" in html
+    assert "assistant-open-btn" not in html
     assert "nav-assistant" in html
     assert html.index("nav-gallery") < html.index("nav-assistant")
     assert "assistant-modal" in html
