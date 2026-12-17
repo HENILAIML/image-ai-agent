@@ -395,23 +395,27 @@
       </div>
 
       <form class="assistant-ask-form" id="assistant-ask-form">
-        <label for="assistant-query-input" class="sr-only">Ask a question</label>
-        <input type="text" id="assistant-query-input" placeholder="Search predefined help (e.g. video spec, photo time, HR)..." autocomplete="off">
-        <button type="submit" class="btn btn-primary btn-sm" id="assistant-ask-btn">Ask</button>
+        <label for="assistant-query-input" class="sr-only">Selected question</label>
+        <input type="text" id="assistant-query-input" placeholder="Select a question below..." autocomplete="off" disabled>
+        <button type="button" class="btn btn-outline btn-sm" id="assistant-unlock-btn" aria-pressed="false" title="Allow typing a custom question">Type custom</button>
+        <button type="submit" class="btn btn-primary btn-sm" id="assistant-ask-btn">Send</button>
       </form>
 
       <div class="assistant-body">
-        <div class="assistant-faq-list" id="assistant-faq-list" role="list" aria-label="Predefined Help Questions"></div>
-
         <div class="assistant-answer-card" id="assistant-answer-card">
           <div class="assistant-answer-meta">
-            <span class="assistant-answer-cat" id="assistant-answer-cat">Help</span>
-            <h3 class="assistant-answer-q" id="assistant-answer-q">Select a question to view the guide</h3>
+            <span class="assistant-answer-cat" id="assistant-answer-cat">Question 1 · Studio</span>
+            <h3 class="assistant-answer-q" id="assistant-answer-q">What is this HK DigiVerse AI Studio?</h3>
           </div>
           <p class="assistant-answer-text" id="assistant-answer-text"></p>
           <div class="assistant-answer-actions" id="assistant-answer-actions" hidden>
             <button type="button" class="btn btn-primary btn-sm" id="assistant-quick-action-btn"></button>
           </div>
+        </div>
+
+        <div class="assistant-faq-section">
+          <span class="assistant-faq-heading">Select a question below</span>
+          <div class="assistant-faq-list" id="assistant-faq-list" role="list" aria-label="Predefined Help Questions"></div>
         </div>
       </div>
 

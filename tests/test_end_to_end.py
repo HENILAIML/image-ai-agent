@@ -104,6 +104,9 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert "nav-assistant" in html
     assert html.index("nav-gallery") < html.index("nav-assistant")
     assert "assistant-modal" in html
+    assert 'id="assistant-query-input" placeholder="Select a question below..." autocomplete="off" disabled' in html
+    assert "assistant-unlock-btn" in html
+    assert html.index("assistant-answer-card") < html.index("assistant-faq-list")
     assert "assistant-hr-banner" in html
     assert 'id="media-photo-btn" data-media="photo" aria-pressed="true"' in html
     assert "clear-prompt-btn" in html
@@ -920,31 +923,41 @@ def test_19_no_model_help_agent_and_hr_support(client):
     assert faqs_data["mode"] == "predefined"
     assert faqs_data["model"] is None
     assert "HR" in faqs_data["hr_notice"]
+    assert faqs_data["input_locked_by_default"] is True
     assert "10-second" in faqs_data["sharp_video_prompt"]
 
     ids = [f["id"] for f in faqs_data["faqs"]]
-    assert ids == ["what_is_studio", "photo_guide", "video_guide", "hr_support"]
-    assert faqs_data["faqs"][0]["question"] == "What is this AI Studio?"
+    assert ids == ["what_is_studio", "how_to_make_video", "how_to_create_image", "hr_support"]
+    assert faqs_data["faqs"][0]["question"] == "What is this HK DigiVerse AI Studio?"
+    assert faqs_data["faqs"][1]["question"] == "How to make a video?"
+    assert faqs_data["faqs"][2]["question"] == "How to create an image?"
+    assert "HR" in faqs_data["faqs"][3]["question"]
 
-    # Consistent predefined Photo & Video answers
-    photo_ans = client.post("/api/assistant/ask", json={"id": "photo_guide"}).get_json()
-    assert photo_ans["id"] == "photo_guide"
-    assert photo_ans["quick_action"]["media_type"] == "photo"
-
-    spec1 = client.post("/api/assistant/ask", json={"id": "video_guide"}).get_json()
-    spec2 = client.post("/api/assistant/ask", json={"question": "What is the specification of video?"}).get_json()
-    assert spec1["id"] == "video_guide"
-    assert spec2["id"] == "video_guide"
+    # Consistent predefined Video & Image answers
+    spec1 = client.post("/api/assistant/ask", json={"id": "how_to_make_video"}).get_json()
+    spec2 = client.post("/api/assistant/ask", json={"question": "How to make a video?"}).get_json()
+    assert spec1["id"] == "how_to_make_video"
+    assert spec2["id"] == "how_to_make_video"
     assert spec1["answer"] == spec2["answer"]
     assert "10 seconds" in spec1["answer"]
     assert "Stop" in spec1["answer"] and "Edit" in spec1["answer"]
     assert spec1["quick_action"]["media_type"] == "video"
     assert spec1["quick_action"]["duration_sec"] == "10"
 
+    photo_ans = client.post("/api/assistant/ask", json={"id": "how_to_create_image"}).get_json()
+    assert photo_ans["id"] == "how_to_create_image"
+    assert photo_ans["quick_action"]["media_type"] == "photo"
+
     # HR escalation answer for model not working
     hr_ans = client.post("/api/assistant/ask", json={"question": "model is not working problem"}).get_json()
     assert hr_ans["id"] == "hr_support"
     assert "HR" in hr_ans["answer"]
+
+    # Unmatched custom question returns the database fallback message
+    unmatched = client.post("/api/assistant/ask", json={"question": "what is the weather today"}).get_json()
+    assert unmatched["matched"] is False
+    assert "not in our database" in unmatched["answer"]
+    assert "select a question below" in unmatched["answer"]
 
 
 

@@ -23,6 +23,8 @@
     faqs: [],
     activeFaqId: "",
     activeQuickAction: null,
+    assistantInputLocked: true,
+    assistantTypeTimer: null,
     galleryFilter: "all",    // "all" | "photo" | "video"
     theme: localStorage.getItem("studio_theme") === "white" ? "white" : "black",
     history: [],
@@ -130,6 +132,7 @@
     assistantClose: document.getElementById("assistant-close"),
     assistantAskForm: document.getElementById("assistant-ask-form"),
     assistantQueryInput: document.getElementById("assistant-query-input"),
+    assistantUnlockBtn: document.getElementById("assistant-unlock-btn"),
     assistantFaqList: document.getElementById("assistant-faq-list"),
     assistantAnswerCat: document.getElementById("assistant-answer-cat"),
     assistantAnswerQ: document.getElementById("assistant-answer-q"),
@@ -1687,8 +1690,30 @@
   }
 
   // ---------------- HELP AGENT (PREDEFINED, NO MODEL) ----------------
-  function renderAssistantAnswer(item) {
+  function stopAssistantTyping() {
+    if (state.assistantTypeTimer) {
+      clearInterval(state.assistantTypeTimer);
+      state.assistantTypeTimer = null;
+    }
+  }
+
+  function setAssistantInputLocked(locked) {
+    state.assistantInputLocked = Boolean(locked);
+    if (els.assistantQueryInput) {
+      els.assistantQueryInput.disabled = state.assistantInputLocked;
+      els.assistantQueryInput.placeholder = state.assistantInputLocked
+        ? "Select a question below..."
+        : "Enter a question to check our database...";
+    }
+    if (els.assistantUnlockBtn) {
+      els.assistantUnlockBtn.textContent = state.assistantInputLocked ? "Type custom" : "Lock input";
+      els.assistantUnlockBtn.setAttribute("aria-pressed", String(!state.assistantInputLocked));
+    }
+  }
+
+  function renderAssistantAnswer(item, animate) {
     if (!item || !els.assistantAnswerText) return;
+    stopAssistantTyping();
     state.activeFaqId = item.id || "";
     state.activeQuickAction = item.quick_action || null;
 
@@ -1698,7 +1723,22 @@
     if (els.assistantAnswerQ) {
       els.assistantAnswerQ.textContent = item.question || "Help";
     }
-    els.assistantAnswerText.textContent = item.answer || "";
+
+    const fullText = item.answer || "";
+    if (animate && fullText) {
+      const tokens = fullText.split(/(\s+)/);
+      let idx = 0;
+      els.assistantAnswerText.textContent = "";
+      state.assistantTypeTimer = setInterval(function () {
+        idx = Math.min(tokens.length, idx + 4);
+        els.assistantAnswerText.textContent = tokens.slice(0, idx).join("");
+        if (idx >= tokens.length) {
+          stopAssistantTyping();
+        }
+      }, 18);
+    } else {
+      els.assistantAnswerText.textContent = fullText;
+    }
 
     if (els.assistantAnswerActions && els.assistantQuickActionBtn) {
       if (state.activeQuickAction && state.activeQuickAction.prompt) {
@@ -1737,7 +1777,11 @@
       btn.appendChild(cat);
       btn.appendChild(q);
       btn.addEventListener("click", function () {
-        askAssistant({ id: faq.id });
+        setAssistantInputLocked(true);
+        if (els.assistantQueryInput) {
+          els.assistantQueryInput.value = faq.question || "";
+        }
+        askAssistant({ id: faq.id }, true);
       });
       els.assistantFaqList.appendChild(btn);
     });
@@ -1768,7 +1812,10 @@
       }
       renderAssistantFaqs();
       if (state.faqs.length > 0 && !state.activeFaqId) {
-        renderAssistantAnswer(state.faqs[0]);
+        if (els.assistantQueryInput) {
+          els.assistantQueryInput.value = state.faqs[0].question || "";
+        }
+        renderAssistantAnswer(state.faqs[0], false);
       }
     } catch (_err) {
       if (els.assistantAnswerText) {
@@ -1777,12 +1824,13 @@
     }
   }
 
-  async function askAssistant(payload) {
+  async function askAssistant(payload, animate) {
     const req = payload || {};
     if (req.id) {
       const localMatch = state.faqs.find(function (f) { return f.id === req.id; });
       if (localMatch) {
-        renderAssistantAnswer(localMatch);
+        renderAssistantAnswer(localMatch, Boolean(animate));
+        return;
       }
     }
     try {
@@ -1802,7 +1850,7 @@
         state.hrNotice = answer.hr_notice;
         if (els.assistantHrText) els.assistantHrText.textContent = state.hrNotice;
       }
-      renderAssistantAnswer(answer);
+      renderAssistantAnswer(answer, Boolean(animate));
     } catch (_err) {
       // Keep local predefined answer if already rendered
     }
@@ -1811,19 +1859,30 @@
   function openAssistantModal(initialFaqId) {
     if (!els.assistantModal) return;
     els.assistantModal.hidden = false;
+    setAssistantInputLocked(true);
     if (els.assistantHrText) {
       els.assistantHrText.textContent = state.hrNotice;
     }
     if (!state.faqs.length) {
       loadAssistantFaqs().then(function () {
-        if (initialFaqId) askAssistant({ id: initialFaqId });
+        if (initialFaqId) askAssistant({ id: initialFaqId }, true);
       });
     } else if (initialFaqId) {
-      askAssistant({ id: initialFaqId });
+      const matched = state.faqs.find(function (f) { return f.id === initialFaqId; });
+      if (matched && els.assistantQueryInput) {
+        els.assistantQueryInput.value = matched.question || "";
+      }
+      askAssistant({ id: initialFaqId }, true);
+    } else if (state.faqs.length > 0 && !state.activeFaqId) {
+      if (els.assistantQueryInput) {
+        els.assistantQueryInput.value = state.faqs[0].question || "";
+      }
+      renderAssistantAnswer(state.faqs[0], false);
     }
   }
 
   function closeAssistantModal() {
+    stopAssistantTyping();
     if (els.assistantModal) {
       els.assistantModal.hidden = true;
     }
@@ -2050,12 +2109,33 @@
         }
       });
     }
+    if (els.assistantUnlockBtn) {
+      els.assistantUnlockBtn.addEventListener("click", function () {
+        const nextLocked = !state.assistantInputLocked;
+        setAssistantInputLocked(nextLocked);
+        if (!nextLocked && els.assistantQueryInput) {
+          els.assistantQueryInput.value = "";
+          els.assistantQueryInput.focus();
+        } else if (nextLocked && els.assistantQueryInput && state.activeFaqId) {
+          const cur = state.faqs.find(function (f) { return f.id === state.activeFaqId; });
+          if (cur) els.assistantQueryInput.value = cur.question || "";
+        }
+      });
+    }
     if (els.assistantAskForm) {
       els.assistantAskForm.addEventListener("submit", function (e) {
         e.preventDefault();
+        if (state.assistantInputLocked) {
+          if (state.activeFaqId) {
+            askAssistant({ id: state.activeFaqId }, true);
+          } else if (state.faqs.length > 0) {
+            askAssistant({ id: state.faqs[0].id }, true);
+          }
+          return;
+        }
         const q = (els.assistantQueryInput && els.assistantQueryInput.value || "").trim();
         if (!q) return;
-        askAssistant({ question: q });
+        askAssistant({ question: q }, true);
       });
     }
     if (els.assistantQuickActionBtn) {

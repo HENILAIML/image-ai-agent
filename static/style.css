@@ -1988,21 +1988,37 @@ a:focus-visible {
   font-size: 0.88rem;
 }
 
-.assistant-body {
-  display: grid;
-  grid-template-columns: minmax(220px, 0.95fr) minmax(260px, 1.25fr);
-  gap: 12px;
-  min-height: 260px;
-  overflow: hidden;
+.assistant-ask-form input:disabled {
+  opacity: 0.82;
+  cursor: not-allowed;
 }
 
-.assistant-faq-list {
+.assistant-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 260px;
+  overflow-y: auto;
+}
+
+.assistant-faq-section {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  overflow-y: auto;
-  max-height: 360px;
-  padding-right: 4px;
+}
+
+.assistant-faq-heading {
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.assistant-faq-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .assistant-faq-btn {
@@ -2110,13 +2126,8 @@ a:focus-visible {
     width: 100%;
   }
 
-  .assistant-body {
-    grid-template-columns: 1fr;
-    overflow-y: auto;
-  }
-
   .assistant-faq-list {
-    max-height: 170px;
+    grid-template-columns: 1fr;
   }
 
   .assistant-answer-card {

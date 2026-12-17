@@ -1,4 +1,4 @@
-"""Zero-model Help Agent with 4 predefined questions, instant answers, and HR support guidance."""
+"""Zero-model Help Agent with 4 predefined questions, exact answers, and unmatched fallback."""
 import re
 
 import config
@@ -13,68 +13,54 @@ SAMPLE_PHOTO_PROMPT = (
     "shallow depth of field, 85mm lens, crisp metal and leather textures, 16:9"
 )
 
+UNMATCHED_ANSWER = (
+    "The relevant answer is not in our database, so please select a question below."
+)
+
+_STOP_WORDS = {
+    "a", "an", "and", "any", "are", "be", "can", "do", "for", "how", "i", "if",
+    "in", "is", "it", "kind", "make", "my", "of", "on", "or", "please", "the",
+    "this", "to", "we", "what", "which", "will", "with", "you", "your",
+}
+
 
 def _faq_items() -> list[dict]:
-    """Return the 4 predefined Help Agent questions and consistent answers."""
+    """Return the 4 predefined Help Agent questions and default answers."""
     hr_notice = config.get_hr_notice()
     return [
         {
             "id": "what_is_studio",
-            "category": "1 · Studio",
-            "question": "What is this AI Studio?",
+            "category": "Question 1 · Studio",
+            "question": "What is this HK DigiVerse AI Studio?",
             "keywords": [
-                "what is", "ai studio", "hk digiverse", "hkdgsr", "studio", "about", "overview", "select", "mode",
+                "hk digiverse", "digiverse", "hkdgsr", "ai studio", "studio",
             ],
             "answer": (
-                "This is HK DigiVerse AI Studio — an AI media studio for creating high-quality Photos (PNG) "
-                "and smooth Videos (up to 10-second WebM clips) from text prompts or reference photos.\n\n"
-                "How to use it:\n"
-                "• Select Photo (default) or Video in the Mode bar above the prompt box.\n"
-                "• Optionally click + to attach a reference photo.\n"
-                "• Manage active runs in the live queue (Stop, Edit, or Switch mode anytime) and view saved creations in Gallery."
+                "HK DigiVerse AI Studio is an internal AI media creation studio where you can generate "
+                "high-detail AI Photos (PNG) and smooth recorded Videos (up to 10-second WebM clips) "
+                "from text prompts or reference images.\n\n"
+                "It provides Photo & Video mode selection, a live run queue with Stop and Edit controls, "
+                "a searchable Gallery, Recent Prompts history, and Black/White themes."
             ),
             "quick_action": None,
         },
         {
-            "id": "photo_guide",
-            "category": "2 · Photo",
-            "question": "How does Photo generation work, and which prompts give the best quality?",
+            "id": "how_to_make_video",
+            "category": "Question 2 · Video",
+            "question": "How to make a video?",
             "keywords": [
-                "photo", "image", "first image", "quality", "best prompt", "which types", "how much time", "flux",
+                "video", "webm", "10 seconds", "10s", "minutes", "video length", "fps",
             ],
             "answer": (
-                "How Photo Generation Works:\n"
-                "• Model & Process: Uses FLUX.2 Klein to generate a PNG from your prompt (plus lighting, "
-                "color, contrast, and texture traits if you attach a reference photo). Resolution is chosen "
-                "automatically from your prompt (default 1024x1024, or hints like 16:9, portrait, 512x1024).\n"
-                "• Generation Time: ~15–60 seconds on a 15 GB+ GPU server (several minutes on CPU; ~1s in Preview mode).\n\n"
-                "Which Prompts Give Best Quality:\n"
-                "Include Subject + Action + Setting + Lighting + Camera/Lens + Aspect Ratio:\n"
-                "Example: \"Editorial studio portrait of a watchmaker in warm tungsten workshop lighting, "
-                "shallow depth of field, 85mm lens, crisp metal and leather textures, 16:9\"."
-            ),
-            "quick_action": {
-                "label": "Try best-quality Photo prompt",
-                "media_type": "photo",
-                "prompt": SAMPLE_PHOTO_PROMPT,
-            },
-        },
-        {
-            "id": "video_guide",
-            "category": "3 · Video",
-            "question": "How will Video be created, how many seconds long, and what is the specification?",
-            "keywords": [
-                "video", "first video", "10 seconds", "10s", "seconds", "length", "specification", "spec", "webm", "fps", "stop", "edit",
-            ],
-            "answer": (
-                "How Video Generation Works & Specification:\n"
-                "• Video Created: Produces a smooth WebM (VP8) video clip at 12 FPS (up to 768px max side, "
-                "up to 120 frames) from your prompt or reference photo.\n"
-                "• Length (Max 10 Seconds): Choose Auto, 3s, 5s, 8s, or 10s. Maximum video length is strictly "
-                "10 seconds (not more) — any prompt asking for longer is capped at 10.0s.\n"
-                "• Time & Live Edit/Stop: First generates the keyframe (~15–60s on GPU; longer on CPU) and "
-                "encodes the clip (~1–3s). Clicking Video gives you an editable sharp 10s prompt, and you can "
-                "click Stop or Edit anytime while generating."
+                "How to Make a Video:\n"
+                "1. How to enter the prompt: Click Video in the Mode bar above the prompt box. "
+                "When the prompt box is empty, an editable sharp 10-second video prompt is filled in "
+                "automatically—customize the scene, motion, lighting, and camera movement (or attach a reference photo).\n"
+                "2. How many minutes/seconds it creates: Videos are created in seconds, NOT minutes — "
+                "you can choose Auto, 3s, 5s, 8s, or 10s, and the maximum video length is strictly 10 seconds "
+                "(0.17 minutes, never more).\n"
+                "3. What kind of video we create: A smooth recorded WebM (VP8) motion clip at 12 FPS "
+                "(up to 768px max side, up to 120 frames). While generating, you can click Stop or Edit anytime."
             ),
             "quick_action": {
                 "label": "Use sharp 10s Video prompt",
@@ -84,18 +70,41 @@ def _faq_items() -> list[dict]:
             },
         },
         {
-            "id": "hr_support",
-            "category": "4 · Support",
-            "question": "Facing any problem or model not working? Contact HR",
+            "id": "how_to_create_image",
+            "category": "Question 3 · Image",
+            "question": "How to create an image?",
             "keywords": [
-                "hr", "problem", "issue", "not working", "error", "fix", "contact", "help", "support", "fail", "broken",
+                "image", "photo", "picture", "png", "flux", "aspect ratio", "1024",
             ],
             "answer": (
-                f"{hr_notice} Please contact HR so we can fix the issue quickly.\n\n"
-                "Contact HR if you face:\n"
-                "• Photo or Video model fails to load, stays unavailable, or stops with an error.\n"
-                "• Out-of-memory / server errors or unexpected output.\n"
-                "• Account, login, or access issues."
+                "How to Create an Image:\n"
+                "1. Keep Photo selected in the Mode bar (selected by default), optionally click + to attach a "
+                "reference photo, write your prompt, and press Enter or click Generate.\n\n"
+                "Which Types of Prompts to Enter in the System:\n"
+                "• Descriptive Scene Prompts: Combine Subject + Action + Setting + Lighting + Camera/Lens + Style "
+                "(e.g., \"Editorial studio portrait of a watchmaker in warm tungsten workshop lighting, shallow depth of field, 85mm lens, crisp textures, 16:9\").\n"
+                "• Size & Ratio Hints: The system automatically reads hints like 16:9, portrait, landscape, or 512x1024 "
+                "(default is 1024x1024).\n"
+                "• Reference Image Prompts: When you attach a reference photo, the system extracts its lighting, color mood, "
+                "contrast, and texture cues into the prompt automatically."
+            ),
+            "quick_action": {
+                "label": "Try sample Image prompt",
+                "media_type": "photo",
+                "prompt": SAMPLE_PHOTO_PROMPT,
+            },
+        },
+        {
+            "id": "hr_support",
+            "category": "Question 4 · HR Support",
+            "question": "If you feel any kind of problem in this application, then please reach out to HR.",
+            "keywords": [
+                "hr", "problem", "issue", "not working", "error", "bug", "crash", "broken", "reach out", "contact",
+            ],
+            "answer": (
+                f"{hr_notice}\n\n"
+                "If you face any problem in HK DigiVerse AI Studio—such as the Photo or Video model not working, "
+                "loading/memory errors, failed generations, or login/account issues—please reach out to HR so our team can fix it."
             ),
             "quick_action": None,
         },
@@ -107,6 +116,7 @@ def list_faqs() -> dict:
     return {
         "mode": "predefined",
         "model": None,
+        "input_locked_by_default": True,
         "hr_contact": config.HR_SUPPORT_CONTACT,
         "hr_email": config.HR_SUPPORT_EMAIL,
         "hr_notice": config.get_hr_notice(),
@@ -116,16 +126,16 @@ def list_faqs() -> dict:
 
 
 def answer_question(question_id: str = "", query: str = "") -> dict:
-    """Return the exact predefined answer by FAQ id or keyword match (no AI model)."""
+    """Return the exact predefined answer by FAQ id or strict keyword match (no AI model)."""
     items = _faq_items()
     id_aliases = {
-        "how_to_select_mode": "what_is_studio",
-        "how_first_image": "photo_guide",
-        "photo_work": "photo_guide",
-        "photo_time": "photo_guide",
-        "best_photo_prompts": "photo_guide",
-        "how_first_video": "video_guide",
-        "video_spec": "video_guide",
+        "video_guide": "how_to_make_video",
+        "video_spec": "how_to_make_video",
+        "how_first_video": "how_to_make_video",
+        "photo_guide": "how_to_create_image",
+        "how_first_image": "how_to_create_image",
+        "photo_work": "how_to_create_image",
+        "best_photo_prompts": "how_to_create_image",
     }
     qid = (question_id or "").strip().lower()
     qid = id_aliases.get(qid, qid)
@@ -147,25 +157,34 @@ def answer_question(question_id: str = "", query: str = "") -> dict:
             **first,
         }
 
-    tokens = set(re.findall(r"[a-z0-9]+", raw_query))
+    # Exact question text match
+    for item in items:
+        if raw_query == item["question"].strip().lower():
+            return {
+                "matched": True,
+                "hr_notice": config.get_hr_notice(),
+                **item,
+            }
+
+    tokens = set(re.findall(r"[a-z0-9]+", raw_query)) - _STOP_WORDS
     best_item = None
     best_score = 0
 
     for item in items:
         score = 0
         q_lower = item["question"].lower()
-        if raw_query in q_lower:
+        if len(raw_query) >= 8 and raw_query in q_lower:
             score += 8
         for kw in item["keywords"]:
             if kw in raw_query:
                 score += 4 + len(kw.split())
-        q_tokens = set(re.findall(r"[a-z0-9]+", q_lower))
-        score += len(tokens & q_tokens)
+        q_tokens = set(re.findall(r"[a-z0-9]+", q_lower)) - _STOP_WORDS
+        score += 2 * len(tokens & q_tokens)
         if score > best_score:
             best_score = score
             best_item = item
 
-    if best_item is not None and best_score >= 2:
+    if best_item is not None and best_score >= 3:
         return {
             "matched": True,
             "hr_notice": config.get_hr_notice(),
@@ -174,14 +193,10 @@ def answer_question(question_id: str = "", query: str = "") -> dict:
 
     return {
         "matched": False,
-        "id": "hr_support",
-        "category": "4 · Support",
+        "id": "unmatched",
+        "category": "Not in Database",
         "question": query.strip(),
-        "answer": (
-            "Please select one of the 4 Help Agent questions (What is this AI Studio, Photo guide, "
-            "Video 10s guide, or Contact HR).\n\n"
-            f"{config.get_hr_notice()}"
-        ),
+        "answer": UNMATCHED_ANSWER,
         "quick_action": None,
         "hr_notice": config.get_hr_notice(),
     }
