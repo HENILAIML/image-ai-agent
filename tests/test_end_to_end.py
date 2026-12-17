@@ -99,6 +99,10 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert "video-length-controls" in html
     assert "duration-toggle" in html
     assert "Max 10s" in html
+    assert "sharp-video-prompt-btn" in html
+    assert "assistant-open-btn" in html
+    assert "assistant-modal" in html
+    assert "assistant-hr-banner" in html
     assert 'id="media-photo-btn" data-media="photo" aria-pressed="true"' in html
     assert "clear-prompt-btn" in html
     assert "queue-strip" in html
@@ -895,6 +899,55 @@ def test_18_video_length_option_and_10s_maximum(client):
     job_res = client.post("/api/jobs", json={"prompt": "queued 5s clip", "media_type": "video", "duration_sec": 5})
     assert job_res.status_code == 202
     assert job_res.get_json()["duration_sec"] == 5.0
+
+
+def test_19_no_model_help_agent_and_hr_support(client):
+    assert client.get("/api/assistant/faqs").status_code == 401
+    assert client.post("/api/assistant/ask", json={"id": "video_spec"}).status_code == 401
+
+    client.post("/api/register", json={"username": "helperuser", "password": "pass123"})
+
+    health = client.get("/health").get_json()
+    assert "HR" in health["hr_notice"]
+    assert health["models"]["assistant"]["mode"] == "predefined"
+    assert health["models"]["assistant"]["model"] is None
+
+    faqs_res = client.get("/api/assistant/faqs")
+    assert faqs_res.status_code == 200
+    faqs_data = faqs_res.get_json()
+    assert faqs_data["mode"] == "predefined"
+    assert faqs_data["model"] is None
+    assert "HR" in faqs_data["hr_notice"]
+    assert "10-second" in faqs_data["sharp_video_prompt"]
+
+    ids = {f["id"] for f in faqs_data["faqs"]}
+    assert {
+        "what_is_studio",
+        "how_to_select_mode",
+        "how_first_image",
+        "how_first_video",
+        "photo_work",
+        "photo_time",
+        "best_photo_prompts",
+        "video_spec",
+        "hr_support",
+    }.issubset(ids)
+
+    # Consistent predefined Video Specification answer every time
+    spec1 = client.post("/api/assistant/ask", json={"id": "video_spec"}).get_json()
+    spec2 = client.post("/api/assistant/ask", json={"question": "What is the specification of video?"}).get_json()
+    assert spec1["id"] == "video_spec"
+    assert spec2["id"] == "video_spec"
+    assert spec1["answer"] == spec2["answer"]
+    assert "10 seconds" in spec1["answer"]
+    assert "Stop" in spec1["answer"] and "Edit" in spec1["answer"]
+    assert spec1["quick_action"]["media_type"] == "video"
+    assert spec1["quick_action"]["duration_sec"] == "10"
+
+    # HR escalation answer for model not working
+    hr_ans = client.post("/api/assistant/ask", json={"question": "model is not working problem"}).get_json()
+    assert hr_ans["id"] == "hr_support"
+    assert "HR" in hr_ans["answer"]
 
 
 

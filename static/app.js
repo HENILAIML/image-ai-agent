@@ -17,6 +17,12 @@
     completedJobIds: new Set(),
     mediaType: "photo",      // "photo" | "video" (defaults to photo)
     videoDuration: "auto",   // "auto" | "3" | "5" | "8" | "10" (max 10s)
+    hrNotice: "If any model is not working or you face a problem, please reach out to HR.",
+    sharpVideoPrompt: "Cinematic 10-second smooth tracking shot of glowing neon reflections on rain-slicked city streets at night, crisp textures, dynamic lighting, 16:9",
+    autoVideoPromptApplied: false,
+    faqs: [],
+    activeFaqId: "",
+    activeQuickAction: null,
     galleryFilter: "all",    // "all" | "photo" | "video"
     theme: localStorage.getItem("studio_theme") === "white" ? "white" : "black",
     history: [],
@@ -69,6 +75,7 @@
 
     preflightWrap: document.getElementById("preflight-wrap"),
     preflightBanner: document.getElementById("preflight-banner"),
+    preflightHrNote: document.getElementById("preflight-hr-note"),
     createFeed: document.getElementById("create-feed"),
     emptyStage: document.getElementById("empty-stage"),
     starterPrompts: document.getElementById("starter-prompts"),
@@ -77,6 +84,7 @@
     queueTitle: document.getElementById("queue-title"),
     queueList: document.getElementById("queue-list"),
     generateError: document.getElementById("generate-error"),
+    errorHrNote: document.getElementById("error-hr-note"),
     generateForm: document.getElementById("generate-form"),
     refPreviewRow: document.getElementById("ref-preview-row"),
     refThumb: document.getElementById("ref-thumb"),
@@ -91,6 +99,7 @@
     videoLengthControls: document.getElementById("video-length-controls"),
     durationToggle: document.getElementById("duration-toggle"),
     durationButtons: document.querySelectorAll(".duration-btn"),
+    sharpVideoPromptBtn: document.getElementById("sharp-video-prompt-btn"),
     promptInput: document.getElementById("prompt-input"),
     clearPromptBtn: document.getElementById("clear-prompt-btn"),
     generateBtn: document.getElementById("generate-btn"),
@@ -113,7 +122,20 @@
     modalRefBtn: document.getElementById("modal-ref-btn"),
     modalReuseBtn: document.getElementById("modal-reuse-btn"),
     modalDownloadBtn: document.getElementById("modal-download-btn"),
-    modalDeleteBtn: document.getElementById("modal-delete-btn")
+    modalDeleteBtn: document.getElementById("modal-delete-btn"),
+
+    assistantOpenBtn: document.getElementById("assistant-open-btn"),
+    assistantModal: document.getElementById("assistant-modal"),
+    assistantClose: document.getElementById("assistant-close"),
+    assistantAskForm: document.getElementById("assistant-ask-form"),
+    assistantQueryInput: document.getElementById("assistant-query-input"),
+    assistantFaqList: document.getElementById("assistant-faq-list"),
+    assistantAnswerCat: document.getElementById("assistant-answer-cat"),
+    assistantAnswerQ: document.getElementById("assistant-answer-q"),
+    assistantAnswerText: document.getElementById("assistant-answer-text"),
+    assistantAnswerActions: document.getElementById("assistant-answer-actions"),
+    assistantQuickActionBtn: document.getElementById("assistant-quick-action-btn"),
+    assistantHrText: document.getElementById("assistant-hr-text")
   };
 
   function authHeaders(extra) {
@@ -129,10 +151,18 @@
     if (!message) {
       el.hidden = true;
       el.textContent = "";
+      if (el === els.generateError && els.errorHrNote) {
+        els.errorHrNote.hidden = true;
+        els.errorHrNote.textContent = "";
+      }
       return;
     }
     el.textContent = message;
     el.hidden = false;
+    if (el === els.generateError && els.errorHrNote) {
+      els.errorHrNote.textContent = state.hrNotice;
+      els.errorHrNote.hidden = false;
+    }
   }
 
   function closeMobileSidebar() {
@@ -160,13 +190,33 @@
     state.completedJobIds.clear();
     state.serverReady = false;
     clearReferenceImage();
+    state.autoVideoPromptApplied = false;
+    state.faqs = [];
+    state.activeFaqId = "";
+    state.activeQuickAction = null;
     setMediaType("photo");
     setVideoDuration("auto");
     localStorage.removeItem("auth_token");
     stopStatusPolling();
     stopJobPolling();
     closeModal();
+    closeAssistantModal();
     renderAuthView();
+  }
+
+  function applySharpVideoPrompt(selectDuration10) {
+    if (!els.promptInput) return;
+    if (state.mediaType !== "video") {
+      setMediaType("video");
+    }
+    if (selectDuration10) {
+      setVideoDuration("10");
+    }
+    els.promptInput.value = state.sharpVideoPrompt;
+    state.autoVideoPromptApplied = true;
+    autoResizeTextarea();
+    updateGenerateAvailability();
+    els.promptInput.focus();
   }
 
   function setVideoDuration(val) {
@@ -181,7 +231,9 @@
   }
 
   function setMediaType(type) {
-    state.mediaType = type === "video" ? "video" : "photo";
+    const nextType = type === "video" ? "video" : "photo";
+    const prevType = state.mediaType;
+    state.mediaType = nextType;
     els.mediaPhotoBtn.classList.toggle("active", state.mediaType === "photo");
     els.mediaVideoBtn.classList.toggle("active", state.mediaType === "video");
     els.mediaPhotoBtn.setAttribute("aria-pressed", String(state.mediaType === "photo"));
@@ -191,8 +243,27 @@
     }
     els.mediaToggle.classList.remove("attention");
     els.promptInput.placeholder = state.mediaType === "video"
-      ? "Describe the video you want to create (max 10s)..."
+      ? "Describe the video scene, motion, and lighting (max 10s)..."
       : "Describe the photo you want to create...";
+
+    if (els.promptInput) {
+      const curVal = els.promptInput.value.trim();
+      if (state.mediaType === "video" && !curVal) {
+        els.promptInput.value = state.sharpVideoPrompt;
+        state.autoVideoPromptApplied = true;
+        autoResizeTextarea();
+      } else if (
+        state.mediaType === "photo" &&
+        prevType === "video" &&
+        state.autoVideoPromptApplied &&
+        curVal === state.sharpVideoPrompt.trim()
+      ) {
+        els.promptInput.value = "";
+        state.autoVideoPromptApplied = false;
+        autoResizeTextarea();
+      }
+    }
+
     updateGenerateAvailability();
   }
 
@@ -523,6 +594,12 @@
 
       state.canRunFlux = data.can_run_flux !== false;
       state.preflightError = data.preflight_error || "";
+      if (data.hr_notice) {
+        state.hrNotice = data.hr_notice;
+        if (els.assistantHrText) {
+          els.assistantHrText.textContent = data.hr_notice;
+        }
+      }
 
       if (data.status === "ready") {
         state.serverReady = true;
@@ -539,9 +616,17 @@
       if (preflightMsg) {
         els.preflightWrap.hidden = false;
         els.preflightBanner.textContent = preflightMsg;
+        if (els.preflightHrNote) {
+          els.preflightHrNote.textContent = state.hrNotice;
+          els.preflightHrNote.hidden = false;
+        }
       } else {
         els.preflightWrap.hidden = true;
         els.preflightBanner.textContent = "";
+        if (els.preflightHrNote) {
+          els.preflightHrNote.textContent = "";
+          els.preflightHrNote.hidden = true;
+        }
       }
     } catch (_err) {
       state.serverReady = false;
@@ -1005,8 +1090,15 @@
       const job = await res.json().catch(function () { return null; });
       if (editMode && job) {
         const nextType = overrideMediaType || (job.media_type === "video" ? "video" : "photo");
-        setMediaType(nextType);
+        state.autoVideoPromptApplied = false;
         els.promptInput.value = (job.prompt === "Reference photo" || job.prompt === "Reference image") ? "" : (job.prompt || "");
+        setMediaType(nextType);
+        if (nextType === "video" && job.duration_sec) {
+          const rounded = String(Math.round(Number(job.duration_sec)));
+          if (["3", "5", "8", "10"].indexOf(rounded) !== -1) {
+            setVideoDuration(rounded);
+          }
+        }
         autoResizeTextarea();
         updateGenerateAvailability();
         els.promptInput.focus();
@@ -1593,6 +1685,149 @@
     if (els.modalNoMedia) els.modalNoMedia.hidden = true;
   }
 
+  // ---------------- HELP AGENT (PREDEFINED, NO MODEL) ----------------
+  function renderAssistantAnswer(item) {
+    if (!item || !els.assistantAnswerText) return;
+    state.activeFaqId = item.id || "";
+    state.activeQuickAction = item.quick_action || null;
+
+    if (els.assistantAnswerCat) {
+      els.assistantAnswerCat.textContent = item.category || "Help";
+    }
+    if (els.assistantAnswerQ) {
+      els.assistantAnswerQ.textContent = item.question || "Help";
+    }
+    els.assistantAnswerText.textContent = item.answer || "";
+
+    if (els.assistantAnswerActions && els.assistantQuickActionBtn) {
+      if (state.activeQuickAction && state.activeQuickAction.prompt) {
+        els.assistantQuickActionBtn.textContent = state.activeQuickAction.label || "Try prompt";
+        els.assistantAnswerActions.hidden = false;
+      } else {
+        els.assistantAnswerActions.hidden = true;
+      }
+    }
+
+    if (els.assistantFaqList) {
+      els.assistantFaqList.querySelectorAll(".assistant-faq-btn").forEach(function (btn) {
+        const active = btn.dataset.faqId === state.activeFaqId;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-current", active ? "true" : "false");
+      });
+    }
+  }
+
+  function renderAssistantFaqs() {
+    if (!els.assistantFaqList) return;
+    els.assistantFaqList.textContent = "";
+    state.faqs.forEach(function (faq) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "assistant-faq-btn" + (faq.id === state.activeFaqId ? " active" : "");
+      btn.dataset.faqId = faq.id;
+
+      const cat = document.createElement("span");
+      cat.className = "assistant-faq-cat";
+      cat.textContent = faq.category || "Help";
+
+      const q = document.createElement("span");
+      q.textContent = faq.question || "";
+
+      btn.appendChild(cat);
+      btn.appendChild(q);
+      btn.addEventListener("click", function () {
+        askAssistant({ id: faq.id });
+      });
+      els.assistantFaqList.appendChild(btn);
+    });
+  }
+
+  async function loadAssistantFaqs() {
+    if (!state.loggedIn) return;
+    try {
+      const res = await fetch("/api/assistant/faqs", {
+        headers: authHeaders(),
+        credentials: "same-origin"
+      });
+      if (res.status === 401) {
+        clearSession();
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json();
+      state.faqs = Array.isArray(data.faqs) ? data.faqs : [];
+      if (data.sharp_video_prompt) {
+        state.sharpVideoPrompt = data.sharp_video_prompt;
+      }
+      if (data.hr_notice) {
+        state.hrNotice = data.hr_notice;
+      }
+      if (els.assistantHrText) {
+        els.assistantHrText.textContent = state.hrNotice;
+      }
+      renderAssistantFaqs();
+      if (state.faqs.length > 0 && !state.activeFaqId) {
+        renderAssistantAnswer(state.faqs[0]);
+      }
+    } catch (_err) {
+      if (els.assistantAnswerText) {
+        els.assistantAnswerText.textContent = state.hrNotice;
+      }
+    }
+  }
+
+  async function askAssistant(payload) {
+    const req = payload || {};
+    if (req.id) {
+      const localMatch = state.faqs.find(function (f) { return f.id === req.id; });
+      if (localMatch) {
+        renderAssistantAnswer(localMatch);
+      }
+    }
+    try {
+      const res = await fetch("/api/assistant/ask", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        credentials: "same-origin",
+        body: JSON.stringify(req)
+      });
+      if (res.status === 401) {
+        clearSession();
+        return;
+      }
+      if (!res.ok) return;
+      const answer = await res.json();
+      if (answer.hr_notice) {
+        state.hrNotice = answer.hr_notice;
+        if (els.assistantHrText) els.assistantHrText.textContent = state.hrNotice;
+      }
+      renderAssistantAnswer(answer);
+    } catch (_err) {
+      // Keep local predefined answer if already rendered
+    }
+  }
+
+  function openAssistantModal(initialFaqId) {
+    if (!els.assistantModal) return;
+    els.assistantModal.hidden = false;
+    if (els.assistantHrText) {
+      els.assistantHrText.textContent = state.hrNotice;
+    }
+    if (!state.faqs.length) {
+      loadAssistantFaqs().then(function () {
+        if (initialFaqId) askAssistant({ id: initialFaqId });
+      });
+    } else if (initialFaqId) {
+      askAssistant({ id: initialFaqId });
+    }
+  }
+
+  function closeAssistantModal() {
+    if (els.assistantModal) {
+      els.assistantModal.hidden = true;
+    }
+  }
+
   // ---------------- EVENTS ----------------
   function bindEvents() {
     window.addEventListener("hashchange", syncRoute);
@@ -1630,6 +1865,11 @@
         setVideoDuration(btn.dataset.duration || "auto");
       });
     });
+    if (els.sharpVideoPromptBtn) {
+      els.sharpVideoPromptBtn.addEventListener("click", function () {
+        applySharpVideoPrompt(true);
+      });
+    }
 
     if (els.starterPrompts) {
       els.starterPrompts.addEventListener("click", function (e) {
@@ -1643,6 +1883,9 @@
     }
 
     els.promptInput.addEventListener("input", function () {
+      if (els.promptInput.value.trim() !== state.sharpVideoPrompt.trim()) {
+        state.autoVideoPromptApplied = false;
+      }
       autoResizeTextarea();
       updateGenerateAvailability();
     });
@@ -1650,6 +1893,7 @@
     if (els.clearPromptBtn) {
       els.clearPromptBtn.addEventListener("click", function () {
         els.promptInput.value = "";
+        state.autoVideoPromptApplied = false;
         autoResizeTextarea();
         updateGenerateAvailability();
         els.promptInput.focus();
@@ -1784,9 +2028,52 @@
       await deleteImageByFile(state.modalItem.file);
     });
 
+    if (els.assistantOpenBtn) {
+      els.assistantOpenBtn.addEventListener("click", function () {
+        openAssistantModal("");
+      });
+    }
+    if (els.assistantClose) {
+      els.assistantClose.addEventListener("click", closeAssistantModal);
+    }
+    if (els.assistantModal) {
+      els.assistantModal.addEventListener("click", function (e) {
+        if (e.target === els.assistantModal) {
+          closeAssistantModal();
+        }
+      });
+    }
+    if (els.assistantAskForm) {
+      els.assistantAskForm.addEventListener("submit", function (e) {
+        e.preventDefault();
+        const q = (els.assistantQueryInput && els.assistantQueryInput.value || "").trim();
+        if (!q) return;
+        askAssistant({ question: q });
+      });
+    }
+    if (els.assistantQuickActionBtn) {
+      els.assistantQuickActionBtn.addEventListener("click", function () {
+        const act = state.activeQuickAction;
+        if (!act || !act.prompt) return;
+        closeAssistantModal();
+        setRoute("create");
+        state.autoVideoPromptApplied = false;
+        els.promptInput.value = act.prompt;
+        setMediaType(act.media_type === "video" ? "video" : "photo");
+        if (act.media_type === "video" && act.duration_sec) {
+          setVideoDuration(act.duration_sec);
+        }
+        autoResizeTextarea();
+        updateGenerateAvailability();
+        els.promptInput.focus();
+      });
+    }
+
     window.addEventListener("keydown", function (e) {
       if (e.key === "Escape") {
-        if (!els.imageModal.hidden) {
+        if (els.assistantModal && !els.assistantModal.hidden) {
+          closeAssistantModal();
+        } else if (!els.imageModal.hidden) {
           closeModal();
         } else {
           closeMobileSidebar();

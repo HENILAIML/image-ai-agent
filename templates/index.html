@@ -180,6 +180,14 @@
           <span class="page-heading" id="page-heading" hidden></span>
         </div>
         <div class="header-right">
+          <button type="button" class="btn btn-outline btn-sm assistant-open-btn" id="assistant-open-btn" aria-label="Open Help Agent">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M9.5 9a2.5 2.5 0 0 1 4.8.8c0 1.7-2.3 2.2-2.3 3.7"/>
+              <circle cx="12" cy="17" r="0.8" fill="currentColor"/>
+            </svg>
+            <span>Help Agent</span>
+          </button>
           <button type="button" class="btn btn-outline btn-sm theme-toggle-btn" id="theme-toggle-btn" aria-label="Switch black or white theme">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <circle cx="12" cy="12" r="9"/>
@@ -194,6 +202,7 @@
       <main id="page-create" class="page page-create">
         <div class="preflight-wrap" id="preflight-wrap" hidden>
           <p class="notice-banner preflight-banner" id="preflight-banner" role="alert"></p>
+          <p class="hr-inline-note" id="preflight-hr-note" hidden></p>
         </div>
 
         <div class="create-scroll" id="create-feed" aria-live="polite">
@@ -216,6 +225,7 @@
           </div>
 
           <p class="notice-banner composer-error" id="generate-error" role="alert" hidden></p>
+          <p class="hr-inline-note" id="error-hr-note" hidden></p>
 
           <form class="composer-bar" id="generate-form">
             <div class="ref-preview-row" id="ref-preview-row" hidden>
@@ -247,6 +257,7 @@
                   <button type="button" class="media-btn duration-btn" data-duration="10" aria-pressed="false">10s</button>
                 </div>
                 <span class="duration-max-hint" id="video-max-hint">Max 10s</span>
+                <button type="button" class="media-btn sharp-prompt-btn" id="sharp-video-prompt-btn" title="Insert an editable sharp 10-second video prompt">Sharp 10s prompt</button>
               </div>
             </div>
 
@@ -354,6 +365,50 @@
         <button type="button" class="btn btn-outline" id="modal-reuse-btn">Use prompt</button>
         <a class="btn btn-primary" id="modal-download-btn" href="#" download>Download</a>
         <button type="button" class="btn btn-outline" id="modal-delete-btn">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- NO-MODEL PREDEFINED HELP AGENT MODAL -->
+  <div class="modal-backdrop" id="assistant-modal" role="dialog" aria-modal="true" aria-labelledby="assistant-title" hidden>
+    <div class="modal-dialog assistant-dialog">
+      <div class="modal-top">
+        <div class="assistant-title-wrap">
+          <span class="modal-title" id="assistant-title">HK DigiVerse Help Agent</span>
+          <span class="assistant-badge">Predefined Q&amp;A · No Model</span>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm modal-close-btn" id="assistant-close" aria-label="Close Help Agent">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+          <span>Close</span>
+        </button>
+      </div>
+
+      <form class="assistant-ask-form" id="assistant-ask-form">
+        <label for="assistant-query-input" class="sr-only">Ask a question</label>
+        <input type="text" id="assistant-query-input" placeholder="Search predefined help (e.g. video spec, photo time, HR)..." autocomplete="off">
+        <button type="submit" class="btn btn-primary btn-sm" id="assistant-ask-btn">Ask</button>
+      </form>
+
+      <div class="assistant-body">
+        <div class="assistant-faq-list" id="assistant-faq-list" role="list" aria-label="Predefined Help Questions"></div>
+
+        <div class="assistant-answer-card" id="assistant-answer-card">
+          <div class="assistant-answer-meta">
+            <span class="assistant-answer-cat" id="assistant-answer-cat">Help</span>
+            <h3 class="assistant-answer-q" id="assistant-answer-q">Select a question to view the guide</h3>
+          </div>
+          <p class="assistant-answer-text" id="assistant-answer-text"></p>
+          <div class="assistant-answer-actions" id="assistant-answer-actions" hidden>
+            <button type="button" class="btn btn-primary btn-sm" id="assistant-quick-action-btn"></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="assistant-hr-banner" id="assistant-hr-banner" role="note">
+        <strong>Model not working or facing a problem?</strong>
+        <span id="assistant-hr-text">Please reach out to HR for any model or technical issues.</span>
       </div>
     </div>
   </div>

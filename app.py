@@ -11,6 +11,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 import auth
 import config
 import db
+import help_agent
 import model_loader
 from generator import (
     delete_image,
@@ -71,11 +72,17 @@ def health():
         "can_run_flux": state.get("can_run_flux", True),
         "total_ram_gb": state.get("total_ram_gb", 0.0),
         "avail_ram_gb": state.get("avail_ram_gb", 0.0),
+        "hr_notice": config.get_hr_notice(),
         "models": {
             "generator": {
                 "status": state.get("status", "idle"),
                 "model": state.get("model", config.MODEL_PATH),
                 "mock_mode": state.get("mock_mode", config.MOCK_MODEL),
+            },
+            "assistant": {
+                "status": "ready",
+                "mode": "predefined",
+                "model": None,
             },
         },
     }
@@ -183,7 +190,24 @@ def me():
 def status():
     if not config.MOCK_MODEL:
         model_loader.check_preflight()
-    return jsonify(model_loader.get_state())
+    payload = model_loader.get_state()
+    payload["hr_notice"] = config.get_hr_notice()
+    return jsonify(payload)
+
+
+@app.get("/api/assistant/faqs")
+@auth.login_required
+def assistant_faqs():
+    return jsonify(help_agent.list_faqs())
+
+
+@app.post("/api/assistant/ask")
+@auth.login_required
+def assistant_ask():
+    data = request.get_json(silent=True) or {}
+    qid = (data.get("id") or "").strip()
+    query = (data.get("question") or "").strip()
+    return jsonify(help_agent.answer_question(question_id=qid, query=query))
 
 
 def _decode_uploaded_image(file_storage):

@@ -134,6 +134,17 @@ VIDEO_FRAMES = min(
     int(os.environ.get("VIDEO_FRAMES", "120")),
 )
 
+# HR support contact shown when a model is not working or users need help
+HR_SUPPORT_CONTACT = (os.environ.get("HR_SUPPORT_CONTACT") or "HR").strip() or "HR"
+HR_SUPPORT_EMAIL = (os.environ.get("HR_SUPPORT_EMAIL") or "").strip()
+
+
+def get_hr_notice() -> str:
+    """Return consistent HR escalation message for model or studio issues."""
+    if HR_SUPPORT_EMAIL:
+        return f"If any model is not working or you face a problem, please reach out to {HR_SUPPORT_CONTACT} ({HR_SUPPORT_EMAIL})."
+    return f"If any model is not working or you face a problem, please reach out to {HR_SUPPORT_CONTACT}."
+
 # Reference image upload, SmolVLM analysis, prompt enhancement & reference generation settings
 MAX_REF_UPLOAD_MB = int(os.environ.get("MAX_REF_UPLOAD_MB", "5"))
 MAX_REF_IMAGE_DIM = int(os.environ.get("MAX_REF_IMAGE_DIM", "4096"))
