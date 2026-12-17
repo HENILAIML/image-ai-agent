@@ -1309,9 +1309,39 @@ a:focus-visible {
 .composer-top-controls {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding: 0 2px 6px;
   border-bottom: 1px solid var(--border);
+}
+
+.video-length-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+
+.video-length-controls[hidden] {
+  display: none;
+}
+
+.duration-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.duration-max-hint {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
 }
 
 .mode-prompt-label {

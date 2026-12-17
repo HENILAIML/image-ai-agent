@@ -237,6 +237,17 @@
                 <button type="button" class="media-btn active" id="media-photo-btn" data-media="photo" aria-pressed="true">Photo</button>
                 <button type="button" class="media-btn" id="media-video-btn" data-media="video" aria-pressed="false">Video</button>
               </div>
+              <div class="video-length-controls" id="video-length-controls" hidden>
+                <span class="mode-prompt-label" id="video-length-label">Length</span>
+                <div class="duration-toggle" id="duration-toggle" role="group" aria-label="Select video length (max 10 seconds)">
+                  <button type="button" class="media-btn duration-btn active" data-duration="auto" aria-pressed="true" title="Use prompt duration or 10s max">Auto</button>
+                  <button type="button" class="media-btn duration-btn" data-duration="3" aria-pressed="false">3s</button>
+                  <button type="button" class="media-btn duration-btn" data-duration="5" aria-pressed="false">5s</button>
+                  <button type="button" class="media-btn duration-btn" data-duration="8" aria-pressed="false">8s</button>
+                  <button type="button" class="media-btn duration-btn" data-duration="10" aria-pressed="false">10s</button>
+                </div>
+                <span class="duration-max-hint" id="video-max-hint">Max 10s</span>
+              </div>
             </div>
 
             <div class="composer-input-row">

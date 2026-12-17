@@ -96,6 +96,9 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert "toggle-password-btn" in html
     assert "media-photo-btn" in html
     assert "media-video-btn" in html
+    assert "video-length-controls" in html
+    assert "duration-toggle" in html
+    assert "Max 10s" in html
     assert 'id="media-photo-btn" data-media="photo" aria-pressed="true"' in html
     assert "clear-prompt-btn" in html
     assert "queue-strip" in html
@@ -848,6 +851,50 @@ def test_17_delete_job_endpoint(client):
     assert del_res.status_code == 200
     assert del_res.get_json()["ok"] is True
     assert client.delete(f"/api/jobs/{jid}").status_code == 404
+
+
+def test_18_video_length_option_and_10s_maximum(client):
+    client.post("/api/register", json={"username": "vidlenuser", "password": "pass123"})
+
+    # 1) Prompt specifying 4 seconds produces a 4.0s (48-frame) video
+    res_4s = client.post("/api/generate", json={"prompt": "4 second ocean waves", "media_type": "video"})
+    assert res_4s.status_code == 200
+    rec_4s = res_4s.get_json()
+    assert rec_4s["duration_sec"] == 4.0
+    cap = cv2.VideoCapture(str(config.OUTPUT_DIR / rec_4s["file"]))
+    frames = 0
+    while cap.read()[0]:
+        frames += 1
+    cap.release()
+    assert frames == 48
+
+    # 2) Prompt asking for > 10s (e.g. 25 seconds or 2 minutes) is strictly capped at 10.0s (120 frames)
+    res_25s = client.post("/api/generate", json={"prompt": "25 second city timelapse", "media_type": "video"})
+    assert res_25s.status_code == 200
+    assert res_25s.get_json()["duration_sec"] == 10.0
+
+    res_2m = client.post("/api/generate", json={"prompt": "2 minute mountain clouds", "media_type": "video"})
+    assert res_2m.status_code == 200
+    assert res_2m.get_json()["duration_sec"] == 10.0
+
+    # 3) Explicit duration_sec option works up to 10s and caps values > 10s
+    res_opt = client.post("/api/generate", json={"prompt": "neon grid", "media_type": "video", "duration_sec": 3})
+    assert res_opt.status_code == 200
+    assert res_opt.get_json()["duration_sec"] == 3.0
+
+    res_cap = client.post("/api/generate", json={"prompt": "neon grid", "media_type": "video", "duration_sec": 30})
+    assert res_cap.status_code == 200
+    assert res_cap.get_json()["duration_sec"] == 10.0
+
+    # 4) /api/jobs respects duration_sec and rejects invalid values <= 0 or non-numeric
+    bad_zero = client.post("/api/jobs", json={"prompt": "neon grid", "media_type": "video", "duration_sec": 0})
+    assert bad_zero.status_code == 400
+    bad_str = client.post("/api/jobs", json={"prompt": "neon grid", "media_type": "video", "duration_sec": "abc"})
+    assert bad_str.status_code == 400
+
+    job_res = client.post("/api/jobs", json={"prompt": "queued 5s clip", "media_type": "video", "duration_sec": 5})
+    assert job_res.status_code == 202
+    assert job_res.get_json()["duration_sec"] == 5.0
 
 
 

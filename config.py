@@ -125,9 +125,14 @@ USER_PASSWORD = os.environ.get("USER_PASSWORD", "")
 MIN_CPU_RAM_GB = float(os.environ.get("MIN_CPU_RAM_GB", "16.0"))
 MIN_FREE_RAM_GB = float(os.environ.get("MIN_FREE_RAM_GB", "3.5"))
 
-# Video generation defaults (12 fps x 120 frames = 10.0 seconds)
+# Video generation defaults (12 fps x 120 frames = 10.0 seconds max)
+MAX_VIDEO_SECONDS = min(10.0, max(1.0, float(os.environ.get("MAX_VIDEO_SECONDS", "10.0"))))
+MIN_VIDEO_SECONDS = 1.0
 VIDEO_FPS = int(os.environ.get("VIDEO_FPS", "12"))
-VIDEO_FRAMES = int(os.environ.get("VIDEO_FRAMES", "120"))
+VIDEO_FRAMES = min(
+    int(round(MAX_VIDEO_SECONDS * max(6, VIDEO_FPS))),
+    int(os.environ.get("VIDEO_FRAMES", "120")),
+)
 
 # Reference image upload, SmolVLM analysis, prompt enhancement & reference generation settings
 MAX_REF_UPLOAD_MB = int(os.environ.get("MAX_REF_UPLOAD_MB", "5"))

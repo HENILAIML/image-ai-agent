@@ -20,6 +20,7 @@ from generator import (
     list_user_jobs,
     read_history,
     read_prompts,
+    resolve_video_duration,
     stop_job,
     user_owns_file,
 )
@@ -206,6 +207,9 @@ def _parse_generate_request(default_media: str = "photo"):
     if request.content_type and "multipart/form-data" in request.content_type:
         prompt = (request.form.get("prompt") or "").strip()
         media_type = (request.form.get("media_type") or default_media).strip().lower()
+        duration_raw = request.form.get("duration_sec")
+        if duration_raw is None:
+            duration_raw = request.form.get("duration")
         uploaded = request.files.get("image")
         if uploaded and uploaded.filename:
             ref_image = _decode_uploaded_image(uploaded)
@@ -213,6 +217,7 @@ def _parse_generate_request(default_media: str = "photo"):
         data = request.get_json(silent=True) or {}
         prompt = (data.get("prompt") or "").strip()
         media_type = (data.get("media_type") or default_media).strip().lower()
+        duration_raw = data.get("duration_sec") if "duration_sec" in data else data.get("duration")
         image_data = (data.get("image_data") or "").strip()
         if image_data:
             _, ref_image = extract_embedded_image(image_data)
@@ -229,14 +234,15 @@ def _parse_generate_request(default_media: str = "photo"):
     if len(prompt) > 4000:
         raise ValueError("The prompt is too long. Keep it under 4000 characters.")
 
-    return prompt, ref_image, media_type
+    duration_sec = resolve_video_duration(prompt, duration_raw) if media_type == "video" else 0.0
+    return prompt, ref_image, media_type, duration_sec
 
 
 @app.post("/api/generate")
 @auth.login_required
 def generate():
     try:
-        prompt, ref_image, media_type = _parse_generate_request(default_media="photo")
+        prompt, ref_image, media_type, duration_sec = _parse_generate_request(default_media="photo")
     except ValueError as err:
         return jsonify({"error": str(err)}), 400
 
@@ -251,7 +257,13 @@ def generate():
         return jsonify({"error": msg}), 503
 
     try:
-        record = generate_image(prompt, username=g.current_user, reference_image=ref_image, media_type=media_type)
+        record = generate_image(
+            prompt,
+            username=g.current_user,
+            reference_image=ref_image,
+            media_type=media_type,
+            duration_sec=duration_sec,
+        )
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
@@ -263,12 +275,18 @@ def generate():
 @auth.login_required
 def create_job():
     try:
-        prompt, ref_image, media_type = _parse_generate_request(default_media="")
+        prompt, ref_image, media_type, duration_sec = _parse_generate_request(default_media="")
     except ValueError as err:
         return jsonify({"error": str(err)}), 400
 
     try:
-        job = enqueue_job(prompt, username=g.current_user, media_type=media_type, reference_image=ref_image)
+        job = enqueue_job(
+            prompt,
+            username=g.current_user,
+            media_type=media_type,
+            reference_image=ref_image,
+            duration_sec=duration_sec,
+        )
         return jsonify(job), 202
     except ValueError as err:
         return jsonify({"error": str(err)}), 400

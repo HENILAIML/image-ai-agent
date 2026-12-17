@@ -16,6 +16,7 @@
     jobs: [],
     completedJobIds: new Set(),
     mediaType: "photo",      // "photo" | "video" (defaults to photo)
+    videoDuration: "auto",   // "auto" | "3" | "5" | "8" | "10" (max 10s)
     galleryFilter: "all",    // "all" | "photo" | "video"
     theme: localStorage.getItem("studio_theme") === "white" ? "white" : "black",
     history: [],
@@ -87,6 +88,9 @@
     mediaToggle: document.getElementById("media-toggle"),
     mediaPhotoBtn: document.getElementById("media-photo-btn"),
     mediaVideoBtn: document.getElementById("media-video-btn"),
+    videoLengthControls: document.getElementById("video-length-controls"),
+    durationToggle: document.getElementById("duration-toggle"),
+    durationButtons: document.querySelectorAll(".duration-btn"),
     promptInput: document.getElementById("prompt-input"),
     clearPromptBtn: document.getElementById("clear-prompt-btn"),
     generateBtn: document.getElementById("generate-btn"),
@@ -157,11 +161,23 @@
     state.serverReady = false;
     clearReferenceImage();
     setMediaType("photo");
+    setVideoDuration("auto");
     localStorage.removeItem("auth_token");
     stopStatusPolling();
     stopJobPolling();
     closeModal();
     renderAuthView();
+  }
+
+  function setVideoDuration(val) {
+    const allowed = new Set(["auto", "3", "5", "8", "10"]);
+    const next = allowed.has(String(val || "").toLowerCase()) ? String(val).toLowerCase() : "auto";
+    state.videoDuration = next;
+    els.durationButtons.forEach(function (btn) {
+      const active = btn.dataset.duration === next;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
   }
 
   function setMediaType(type) {
@@ -170,9 +186,12 @@
     els.mediaVideoBtn.classList.toggle("active", state.mediaType === "video");
     els.mediaPhotoBtn.setAttribute("aria-pressed", String(state.mediaType === "photo"));
     els.mediaVideoBtn.setAttribute("aria-pressed", String(state.mediaType === "video"));
+    if (els.videoLengthControls) {
+      els.videoLengthControls.hidden = state.mediaType !== "video";
+    }
     els.mediaToggle.classList.remove("attention");
     els.promptInput.placeholder = state.mediaType === "video"
-      ? "Describe the video you want to create..."
+      ? "Describe the video you want to create (max 10s)..."
       : "Describe the photo you want to create...";
     updateGenerateAvailability();
   }
@@ -1300,6 +1319,7 @@
 
     const refDataUrl = await fileToDataUrl(refFile);
     const chosenMedia = state.mediaType;
+    const chosenDuration = chosenMedia === "video" ? state.videoDuration : "";
 
     showNotice(els.generateError, "");
     els.promptInput.value = "";
@@ -1314,6 +1334,9 @@
         formData.append("image", refFile, refFile.name || "reference.png");
         formData.append("prompt", prompt);
         formData.append("media_type", chosenMedia);
+        if (chosenMedia === "video" && chosenDuration && chosenDuration !== "auto") {
+          formData.append("duration_sec", chosenDuration);
+        }
         res = await fetch("/api/jobs", {
           method: "POST",
           headers: authHeaders(),
@@ -1321,11 +1344,15 @@
           body: formData
         });
       } else {
+        const payload = { prompt: prompt, media_type: chosenMedia };
+        if (chosenMedia === "video" && chosenDuration && chosenDuration !== "auto") {
+          payload.duration_sec = Number(chosenDuration);
+        }
         res = await fetch("/api/jobs", {
           method: "POST",
           headers: authHeaders({ "Content-Type": "application/json" }),
           credentials: "same-origin",
-          body: JSON.stringify({ prompt: prompt, media_type: chosenMedia })
+          body: JSON.stringify(payload)
         });
       }
 
@@ -1598,6 +1625,11 @@
 
     els.mediaPhotoBtn.addEventListener("click", function () { setMediaType("photo"); });
     els.mediaVideoBtn.addEventListener("click", function () { setMediaType("video"); });
+    els.durationButtons.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        setVideoDuration(btn.dataset.duration || "auto");
+      });
+    });
 
     if (els.starterPrompts) {
       els.starterPrompts.addEventListener("click", function (e) {

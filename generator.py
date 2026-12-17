@@ -1,8 +1,10 @@
 """Generates photos & recorded WebM videos, handles RAM preflight, run queue, stop/cancel, and DB storage."""
 from collections import deque
 import gc
+import math
 from pathlib import Path
 import random
+import re
 import threading
 import time
 import uuid
@@ -108,6 +110,65 @@ def _run_pipeline_once(pipe, final_prompt: str, width: int, height: int, seed: i
     ) from last_error
 
 
+_MIN_DURATION_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:-|\s)?(?:minutes?|mins?)\b", re.IGNORECASE)
+_SEC_DURATION_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:-|\s)?(?:seconds?|secs?)\b", re.IGNORECASE)
+_SHORT_SEC_RE = re.compile(r"(?<!\d)\b(\d{1,3}(?:\.\d+)?)\s*s\b", re.IGNORECASE)
+
+
+def extract_video_duration(prompt: str) -> float | None:
+    """Extract a requested duration (in seconds) from a video prompt, if present."""
+    text = (prompt or "").strip()
+    if not text:
+        return None
+
+    m_min = _MIN_DURATION_RE.search(text)
+    if m_min:
+        return float(m_min.group(1)) * 60.0
+
+    m_sec = _SEC_DURATION_RE.search(text)
+    if m_sec:
+        return float(m_sec.group(1))
+
+    m_short = _SHORT_SEC_RE.search(text)
+    if m_short:
+        return float(m_short.group(1))
+
+    return None
+
+
+def resolve_video_duration(prompt: str = "", requested_duration=None) -> float:
+    """Resolve explicit or prompt-specified video length, strictly capped at MAX_VIDEO_SECONDS (10s)."""
+    max_sec = min(10.0, max(1.0, float(getattr(config, "MAX_VIDEO_SECONDS", 10.0))))
+    min_sec = max(1.0, float(getattr(config, "MIN_VIDEO_SECONDS", 1.0)))
+
+    if requested_duration is not None and not isinstance(requested_duration, bool):
+        raw = str(requested_duration).strip().lower()
+        if raw and raw != "auto":
+            if raw.endswith("s") and not raw.endswith("ms"):
+                raw = raw[:-1].strip()
+            try:
+                val = float(raw)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Video length must be a number between {int(min_sec)} and {int(max_sec)} seconds."
+                ) from exc
+            if math.isnan(val) or math.isinf(val) or val <= 0:
+                raise ValueError(
+                    f"Video length must be between {int(min_sec)} and {int(max_sec)} seconds."
+                )
+            return round(min(max_sec, max(min_sec, val)), 1)
+    elif isinstance(requested_duration, bool):
+        raise ValueError(f"Video length must be between {int(min_sec)} and {int(max_sec)} seconds.")
+
+    prompt_sec = extract_video_duration(prompt)
+    if prompt_sec is not None:
+        return round(min(max_sec, max(min_sec, prompt_sec)), 1)
+
+    fps = max(6, int(getattr(config, "VIDEO_FPS", 12)))
+    default_sec = int(getattr(config, "VIDEO_FRAMES", 120)) / fps
+    return round(min(max_sec, max(min_sec, default_sec)), 1)
+
+
 def _render_video_webm(
     base_image: Image.Image,
     out_path: Path,
@@ -115,6 +176,7 @@ def _render_video_webm(
     width: int,
     height: int,
     cancel_event: threading.Event | None,
+    duration_sec: float | None = None,
 ) -> tuple[int, int, float]:
     """Encode a smooth recorded WebM video clip from the generated base visual."""
     # Scale video frame cleanly for smooth browser playback & fast encoding
@@ -124,7 +186,11 @@ def _render_video_webm(
     vh = max(128, int(height * scale) // 2 * 2)
 
     fps = max(6, config.VIDEO_FPS)
-    total_frames = max(12, config.VIDEO_FRAMES)
+    max_sec = min(10.0, max(1.0, float(getattr(config, "MAX_VIDEO_SECONDS", 10.0))))
+    target_sec = resolve_video_duration(prompt, duration_sec)
+    target_sec = min(max_sec, max(1.0, target_sec))
+    max_frames = int(round(max_sec * fps))
+    total_frames = max(12, min(max_frames, int(round(target_sec * fps))))
 
     rgb_base = base_image.convert("RGB").resize((vw, vh), Image.Resampling.LANCZOS)
     src = np.asarray(rgb_base)
@@ -178,6 +244,7 @@ def generate_image(
     reference_image=None,
     media_type: str = "photo",
     cancel_event: threading.Event | None = None,
+    duration_sec=None,
 ):
     """Generate a photo or recorded video from text, a reference image, or both."""
     media = (media_type or "photo").strip().lower()
@@ -207,6 +274,10 @@ def generate_image(
     if not final_prompt:
         raise ValueError("Write a prompt or attach a reference image first.")
 
+    requested_video_sec = 0.0
+    if media == "video":
+        requested_video_sec = resolve_video_duration(organized["user_prompt"] or user_prompt, duration_sec)
+
     size_hint = organized["user_prompt"] if reference_image is not None else final_prompt
     width, height = choose_size(size_hint)
     seed = random.randint(0, 2**31 - 1)
@@ -219,12 +290,13 @@ def generate_image(
         ts = int(time.time())
         config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-        duration_sec = 0.0
+        actual_duration_sec = 0.0
         if media == "video":
             name = f"vid_{ts}_{seed}.webm"
             out_path = config.OUTPUT_DIR / name
-            width, height, duration_sec = _render_video_webm(
-                base_image, out_path, final_prompt, width, height, cancel_event
+            width, height, actual_duration_sec = _render_video_webm(
+                base_image, out_path, final_prompt, width, height, cancel_event,
+                duration_sec=requested_video_sec,
             )
         else:
             name = f"img_{ts}_{seed}.png"
@@ -238,7 +310,7 @@ def generate_image(
         "image_prompt": organized["image_prompt"],
         "mode": organized["mode"],
         "media_type": media,
-        "duration_sec": duration_sec,
+        "duration_sec": actual_duration_sec,
         "width": width,
         "height": height,
         "seed": seed,
@@ -276,6 +348,7 @@ def _queue_worker_loop() -> None:
                 reference_image=job["reference_image"],
                 media_type=job["media_type"],
                 cancel_event=job["cancel_event"],
+                duration_sec=job.get("duration_sec"),
             )
             with _queue_lock:
                 job["status"] = "completed"
@@ -309,6 +382,7 @@ def _serialize_job(job: dict, queue_pos: int = 0) -> dict:
         "id": job["id"],
         "status": job["status"],
         "media_type": job["media_type"],
+        "duration_sec": job.get("duration_sec", 0.0),
         "prompt": job["display_prompt"],
         "created_at": job["created_at"],
         "elapsed_sec": elapsed,
@@ -318,13 +392,23 @@ def _serialize_job(job: dict, queue_pos: int = 0) -> dict:
     }
 
 
-def enqueue_job(prompt: str, username: str, media_type: str = "photo", reference_image=None) -> dict:
+def enqueue_job(
+    prompt: str,
+    username: str,
+    media_type: str = "photo",
+    reference_image=None,
+    duration_sec=None,
+) -> dict:
     """Validate and place a generation job onto the FIFO run queue."""
     media = (media_type or "").strip().lower()
     if media not in ("photo", "video"):
         raise ValueError("Choose either Photo or Video before generating.")
     if not (prompt or "").strip() and reference_image is None:
         raise ValueError("Write a prompt or attach a reference image first.")
+
+    resolved_duration = 0.0
+    if media == "video":
+        resolved_duration = resolve_video_duration(prompt, duration_sec)
 
     if not config.MOCK_MODEL:
         ok, preflight_msg = model_loader.check_preflight()
@@ -348,6 +432,7 @@ def enqueue_job(prompt: str, username: str, media_type: str = "photo", reference
         "prompt": prompt or "",
         "display_prompt": display_prompt,
         "media_type": media,
+        "duration_sec": resolved_duration,
         "reference_image": reference_image,
         "status": "queued",
         "created_at": int(time.time()),
