@@ -6,6 +6,7 @@ import threading
 import time
 
 import config
+from services.model_manager import model_manager
 
 # Hugging Face downloads fail on some hosts (Kaggle) with the new Xet backend. Turn it off.
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
@@ -279,18 +280,33 @@ def load_model():
         if config.MOCK_MODEL:
             check_preflight()
             _state["pipe"] = _create_mock_pipeline()
+            load_sec = round(time.time() - started, 2)
             _set(
                 status="ready",
                 message="Ready (Preview mode)",
                 device="CPU (Preview)",
                 dtype="mock",
                 offload="none",
-                load_seconds=round(time.time() - started, 2),
+                load_seconds=load_sec,
+            )
+            model_manager.set_loaded_state(
+                "image",
+                _state["pipe"],
+                model_id="mock-flux",
+                device="CPU (Preview)",
+                dtype="mock",
+                offload="none",
+                load_seconds=load_sec,
             )
             return
 
+        # Ensure any video model is unloaded before loading FLUX
+        if model_manager.get_active_pipeline("video") is not None:
+            model_manager.unload_active(reason="switch_to_image")
+
         ok, preflight_msg = check_preflight()
         if not ok:
+            model_manager.set_error(preflight_msg)
             _set(
                 status="error",
                 message="Insufficient RAM",
@@ -339,30 +355,55 @@ def load_model():
             _set(message="Applying your LoRA...")
             apply_lora()
 
-        _set(status="ready", message="Ready", load_seconds=round(time.time() - started, 1))
+        load_sec = round(time.time() - started, 1)
+        _set(status="ready", message="Ready", load_seconds=load_sec)
+        model_manager.set_loaded_state(
+            "image",
+            _state["pipe"],
+            model_id=str(_state.get("model") or config.MODEL_PATH),
+            device=str(_state.get("device") or ""),
+            dtype=str(_state.get("dtype") or ""),
+            offload=str(_state.get("offload") or ""),
+            load_seconds=load_sec,
+        )
     except MemoryError as e:
+        msg = "Your PC ran out of RAM memory while loading FLUX.2. Close apps or use MOCK_MODEL=1 / a GPU server."
+        model_manager.set_error(msg)
         _set(
             status="error",
             message="Out of RAM",
-            error="Your PC ran out of RAM memory while loading FLUX.2. Close apps or use MOCK_MODEL=1 / a GPU server.",
+            error=msg,
             preflight_error=str(e),
         )
     except Exception as e:
-        _set(status="error", message="Failed", error=f"{type(e).__name__}: {e}")
+        msg = f"{type(e).__name__}: {e}"
+        model_manager.set_error(msg)
+        _set(status="error", message="Failed", error=msg)
+
+
+def _clear_flux_state():
+    """Reset FLUX state without re-entering model_manager.unload_active."""
+    with _lock:
+        _state["pipe"] = None
+        _set(status="idle", message="Unloaded", error="", preflight_error="", lora=False, lora_path="", device="", offload="")
+
+
+model_manager.register_unload_hook(_clear_flux_state)
 
 
 def unload_model():
     """Free GPU/CPU model memory."""
-    with _lock:
-        _state["pipe"] = None
-        _set(status="idle", message="Unloaded", error="", preflight_error="", lora=False, lora_path="", device="", offload="")
-    gc.collect()
-    try:
-        import torch
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-    except Exception:
-        pass
+    _clear_flux_state()
+    if model_manager.get_active_pipeline("image") is not None or model_manager.get_status().get("active_kind") == "image":
+        model_manager.unload_active(reason="model_loader.unload_model")
+    else:
+        gc.collect()
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
 
 
 def start_loading():

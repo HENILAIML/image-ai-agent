@@ -121,9 +121,12 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 USER_USERNAME = os.environ.get("USER_USERNAME", "user1")
 USER_PASSWORD = os.environ.get("USER_PASSWORD", "")
 
-# Hardware memory thresholds for FLUX.2 pre-flight check (when MOCK_MODEL=0)
+# Hardware memory thresholds for GPU/RAM pre-flight checks (when MOCK_MODEL=0)
 MIN_CPU_RAM_GB = float(os.environ.get("MIN_CPU_RAM_GB", "16.0"))
 MIN_FREE_RAM_GB = float(os.environ.get("MIN_FREE_RAM_GB", "3.5"))
+MIN_FREE_VRAM_IMAGE_GB = float(os.environ.get("MIN_FREE_VRAM_IMAGE_GB", "3.0"))
+MIN_FREE_VRAM_VIDEO_GB = float(os.environ.get("MIN_FREE_VRAM_VIDEO_GB", "4.0"))
+MAX_JOB_HISTORY = int(os.environ.get("MAX_JOB_HISTORY", "50"))
 
 # Video generation defaults (12 fps x 120 frames = 10.0 seconds max)
 MAX_VIDEO_SECONDS = min(10.0, max(1.0, float(os.environ.get("MAX_VIDEO_SECONDS", "10.0"))))
