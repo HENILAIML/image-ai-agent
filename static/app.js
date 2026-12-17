@@ -20,11 +20,7 @@
     hrNotice: "If any model is not working or you face a problem, please reach out to HR.",
     sharpVideoPrompt: "Cinematic 10-second smooth tracking shot of glowing neon reflections on rain-slicked city streets at night, crisp textures, dynamic lighting, 16:9",
     autoVideoPromptApplied: false,
-    faqs: [],
-    activeFaqId: "",
-    activeQuickAction: null,
-    assistantInputLocked: true,
-    assistantTypeTimer: null,
+    selectedFaqId: null,
     galleryFilter: "all",    // "all" | "photo" | "video"
     theme: localStorage.getItem("studio_theme") === "white" ? "white" : "black",
     history: [],
@@ -130,15 +126,13 @@
     assistantOpenBtn: document.getElementById("assistant-open-btn"),
     assistantModal: document.getElementById("assistant-modal"),
     assistantClose: document.getElementById("assistant-close"),
-    assistantAskForm: document.getElementById("assistant-ask-form"),
-    assistantQueryInput: document.getElementById("assistant-query-input"),
-    assistantUnlockBtn: document.getElementById("assistant-unlock-btn"),
+    assistantSelectedLabel: document.getElementById("assistant-selected-label"),
+    assistantSelectedQ: document.getElementById("assistant-selected-q"),
+    assistantAskBtn: document.getElementById("assistant-ask-btn"),
     assistantFaqList: document.getElementById("assistant-faq-list"),
     assistantAnswerCat: document.getElementById("assistant-answer-cat"),
     assistantAnswerQ: document.getElementById("assistant-answer-q"),
     assistantAnswerText: document.getElementById("assistant-answer-text"),
-    assistantAnswerActions: document.getElementById("assistant-answer-actions"),
-    assistantQuickActionBtn: document.getElementById("assistant-quick-action-btn"),
     assistantHrText: document.getElementById("assistant-hr-text")
   };
 
@@ -195,9 +189,7 @@
     state.serverReady = false;
     clearReferenceImage();
     state.autoVideoPromptApplied = false;
-    state.faqs = [];
-    state.activeFaqId = "";
-    state.activeQuickAction = null;
+    state.selectedFaqId = null;
     setMediaType("photo");
     setVideoDuration("auto");
     localStorage.removeItem("auth_token");
@@ -1689,200 +1681,125 @@
     if (els.modalNoMedia) els.modalNoMedia.hidden = true;
   }
 
-  // ---------------- HELP AGENT (PREDEFINED, NO MODEL) ----------------
-  function stopAssistantTyping() {
-    if (state.assistantTypeTimer) {
-      clearInterval(state.assistantTypeTimer);
-      state.assistantTypeTimer = null;
+  // ---------------- HELP AGENT (STATIC PREDEFINED Q&A, NO MODEL) ----------------
+  const HELP_QA = [
+    {
+      id: 1,
+      category: "STUDIO",
+      question: "What is HK DigiVerse AI Studio?",
+      answer: "HK DigiVerse AI Studio is a free, unlimited AI creation platform. You can generate high-quality images from sharp, detailed prompts at no cost and with no generation limits. It also lets you create short videos from your prompts, all in one place."
+    },
+    {
+      id: 2,
+      category: "IMAGE",
+      question: "How can I create a photo?",
+      answer: "Enter a clear, detailed, high-quality prompt describing what you want (subject, style, lighting, mood, background). The better your prompt, the better your picture. You can also use tools like ChatGPT or Claude to help write a strong prompt, then paste it here and generate."
+    },
+    {
+      id: 3,
+      category: "VIDEO",
+      question: "How can I create a video?",
+      answer: "Enter your prompt in the video section and generate. A video can be up to approximately 10 seconds long. If you don't select any specific option or setting, the studio automatically uses default settings and generates the video based on your prompt."
+    },
+    {
+      id: 4,
+      category: "SUPPORT",
+      question: "What if I face a problem while using the application?",
+      answer: "If any model is not working or you face any issue while using the application, please contact HR for help."
     }
-  }
+  ];
 
-  function setAssistantInputLocked(locked) {
-    state.assistantInputLocked = Boolean(locked);
-    if (els.assistantQueryInput) {
-      els.assistantQueryInput.disabled = state.assistantInputLocked;
-      els.assistantQueryInput.placeholder = state.assistantInputLocked
-        ? "Select a question below..."
-        : "Enter a question to check our database...";
+  function resetAssistantView() {
+    state.selectedFaqId = null;
+    if (els.assistantSelectedLabel) {
+      els.assistantSelectedLabel.textContent = "SELECTED QUESTION";
     }
-    if (els.assistantUnlockBtn) {
-      els.assistantUnlockBtn.textContent = state.assistantInputLocked ? "Type custom" : "Lock input";
-      els.assistantUnlockBtn.setAttribute("aria-pressed", String(!state.assistantInputLocked));
+    if (els.assistantSelectedQ) {
+      els.assistantSelectedQ.textContent = "Pick a question to get started.";
     }
-  }
-
-  function renderAssistantAnswer(item, animate) {
-    if (!item || !els.assistantAnswerText) return;
-    stopAssistantTyping();
-    state.activeFaqId = item.id || "";
-    state.activeQuickAction = item.quick_action || null;
-
+    if (els.assistantAskBtn) {
+      els.assistantAskBtn.disabled = true;
+    }
     if (els.assistantAnswerCat) {
-      els.assistantAnswerCat.textContent = item.category || "Help";
+      els.assistantAnswerCat.textContent = "ANSWER";
     }
     if (els.assistantAnswerQ) {
-      els.assistantAnswerQ.textContent = item.question || "Help";
+      els.assistantAnswerQ.textContent = "Pick a question to get started.";
     }
-
-    const fullText = item.answer || "";
-    if (animate && fullText) {
-      const tokens = fullText.split(/(\s+)/);
-      let idx = 0;
-      els.assistantAnswerText.textContent = "";
-      state.assistantTypeTimer = setInterval(function () {
-        idx = Math.min(tokens.length, idx + 4);
-        els.assistantAnswerText.textContent = tokens.slice(0, idx).join("");
-        if (idx >= tokens.length) {
-          stopAssistantTyping();
-        }
-      }, 18);
-    } else {
-      els.assistantAnswerText.textContent = fullText;
+    if (els.assistantAnswerText) {
+      els.assistantAnswerText.textContent = "Select a question below and click Send to view the answer.";
     }
+    renderAssistantFaqs();
+  }
 
-    if (els.assistantAnswerActions && els.assistantQuickActionBtn) {
-      if (state.activeQuickAction && state.activeQuickAction.prompt) {
-        els.assistantQuickActionBtn.textContent = state.activeQuickAction.label || "Try prompt";
-        els.assistantAnswerActions.hidden = false;
-      } else {
-        els.assistantAnswerActions.hidden = true;
-      }
+  function selectAssistantQuestion(faqId) {
+    const item = HELP_QA.find(function (q) { return q.id === faqId; });
+    if (!item) return;
+    state.selectedFaqId = item.id;
+    if (els.assistantSelectedLabel) {
+      els.assistantSelectedLabel.textContent = "QUESTION " + item.id + " · " + item.category;
     }
+    if (els.assistantSelectedQ) {
+      els.assistantSelectedQ.textContent = item.question;
+    }
+    if (els.assistantAskBtn) {
+      els.assistantAskBtn.disabled = false;
+    }
+    renderAssistantFaqs();
+  }
 
-    if (els.assistantFaqList) {
-      els.assistantFaqList.querySelectorAll(".assistant-faq-btn").forEach(function (btn) {
-        const active = btn.dataset.faqId === state.activeFaqId;
-        btn.classList.toggle("active", active);
-        btn.setAttribute("aria-current", active ? "true" : "false");
-      });
+  function sendSelectedAssistantQuestion() {
+    if (state.selectedFaqId === null) return;
+    const item = HELP_QA.find(function (q) { return q.id === state.selectedFaqId; });
+    if (!item) return;
+    if (els.assistantAnswerCat) {
+      els.assistantAnswerCat.textContent = "QUESTION " + item.id + " · " + item.category;
+    }
+    if (els.assistantAnswerQ) {
+      els.assistantAnswerQ.textContent = item.question;
+    }
+    if (els.assistantAnswerText) {
+      els.assistantAnswerText.textContent = item.answer;
     }
   }
 
   function renderAssistantFaqs() {
     if (!els.assistantFaqList) return;
     els.assistantFaqList.textContent = "";
-    state.faqs.forEach(function (faq) {
+    HELP_QA.forEach(function (faq) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "assistant-faq-btn" + (faq.id === state.activeFaqId ? " active" : "");
-      btn.dataset.faqId = faq.id;
+      const active = faq.id === state.selectedFaqId;
+      btn.className = "assistant-faq-btn" + (active ? " active" : "");
+      btn.dataset.faqId = String(faq.id);
+      btn.setAttribute("aria-pressed", String(active));
 
       const cat = document.createElement("span");
       cat.className = "assistant-faq-cat";
-      cat.textContent = faq.category || "Help";
+      cat.textContent = "QUESTION " + faq.id + " · " + faq.category;
 
       const q = document.createElement("span");
-      q.textContent = faq.question || "";
+      q.textContent = faq.question;
 
       btn.appendChild(cat);
       btn.appendChild(q);
       btn.addEventListener("click", function () {
-        setAssistantInputLocked(true);
-        if (els.assistantQueryInput) {
-          els.assistantQueryInput.value = faq.question || "";
-        }
-        askAssistant({ id: faq.id }, true);
+        selectAssistantQuestion(faq.id);
       });
       els.assistantFaqList.appendChild(btn);
     });
   }
 
-  async function loadAssistantFaqs() {
-    if (!state.loggedIn) return;
-    try {
-      const res = await fetch("/api/assistant/faqs", {
-        headers: authHeaders(),
-        credentials: "same-origin"
-      });
-      if (res.status === 401) {
-        clearSession();
-        return;
-      }
-      if (!res.ok) return;
-      const data = await res.json();
-      state.faqs = Array.isArray(data.faqs) ? data.faqs : [];
-      if (data.sharp_video_prompt) {
-        state.sharpVideoPrompt = data.sharp_video_prompt;
-      }
-      if (data.hr_notice) {
-        state.hrNotice = data.hr_notice;
-      }
-      if (els.assistantHrText) {
-        els.assistantHrText.textContent = state.hrNotice;
-      }
-      renderAssistantFaqs();
-      if (state.faqs.length > 0 && !state.activeFaqId) {
-        if (els.assistantQueryInput) {
-          els.assistantQueryInput.value = state.faqs[0].question || "";
-        }
-        renderAssistantAnswer(state.faqs[0], false);
-      }
-    } catch (_err) {
-      if (els.assistantAnswerText) {
-        els.assistantAnswerText.textContent = state.hrNotice;
-      }
-    }
-  }
-
-  async function askAssistant(payload, animate) {
-    const req = payload || {};
-    if (req.id) {
-      const localMatch = state.faqs.find(function (f) { return f.id === req.id; });
-      if (localMatch) {
-        renderAssistantAnswer(localMatch, Boolean(animate));
-        return;
-      }
-    }
-    try {
-      const res = await fetch("/api/assistant/ask", {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        credentials: "same-origin",
-        body: JSON.stringify(req)
-      });
-      if (res.status === 401) {
-        clearSession();
-        return;
-      }
-      if (!res.ok) return;
-      const answer = await res.json();
-      if (answer.hr_notice) {
-        state.hrNotice = answer.hr_notice;
-        if (els.assistantHrText) els.assistantHrText.textContent = state.hrNotice;
-      }
-      renderAssistantAnswer(answer, Boolean(animate));
-    } catch (_err) {
-      // Keep local predefined answer if already rendered
-    }
-  }
-
-  function openAssistantModal(initialFaqId) {
+  function openAssistantModal() {
     if (!els.assistantModal) return;
-    els.assistantModal.hidden = false;
-    setAssistantInputLocked(true);
     if (els.assistantHrText) {
       els.assistantHrText.textContent = state.hrNotice;
     }
-    if (!state.faqs.length) {
-      loadAssistantFaqs().then(function () {
-        if (initialFaqId) askAssistant({ id: initialFaqId }, true);
-      });
-    } else if (initialFaqId) {
-      const matched = state.faqs.find(function (f) { return f.id === initialFaqId; });
-      if (matched && els.assistantQueryInput) {
-        els.assistantQueryInput.value = matched.question || "";
-      }
-      askAssistant({ id: initialFaqId }, true);
-    } else if (state.faqs.length > 0 && !state.activeFaqId) {
-      if (els.assistantQueryInput) {
-        els.assistantQueryInput.value = state.faqs[0].question || "";
-      }
-      renderAssistantAnswer(state.faqs[0], false);
-    }
+    resetAssistantView();
+    els.assistantModal.hidden = false;
   }
 
   function closeAssistantModal() {
-    stopAssistantTyping();
     if (els.assistantModal) {
       els.assistantModal.hidden = true;
     }
@@ -1920,7 +1837,7 @@
     if (els.navAssistant) {
       els.navAssistant.addEventListener("click", function () {
         closeMobileSidebar();
-        openAssistantModal("");
+        openAssistantModal();
       });
     }
 
@@ -2095,9 +2012,7 @@
     });
 
     if (els.assistantOpenBtn) {
-      els.assistantOpenBtn.addEventListener("click", function () {
-        openAssistantModal("");
-      });
+      els.assistantOpenBtn.addEventListener("click", openAssistantModal);
     }
     if (els.assistantClose) {
       els.assistantClose.addEventListener("click", closeAssistantModal);
@@ -2109,51 +2024,8 @@
         }
       });
     }
-    if (els.assistantUnlockBtn) {
-      els.assistantUnlockBtn.addEventListener("click", function () {
-        const nextLocked = !state.assistantInputLocked;
-        setAssistantInputLocked(nextLocked);
-        if (!nextLocked && els.assistantQueryInput) {
-          els.assistantQueryInput.value = "";
-          els.assistantQueryInput.focus();
-        } else if (nextLocked && els.assistantQueryInput && state.activeFaqId) {
-          const cur = state.faqs.find(function (f) { return f.id === state.activeFaqId; });
-          if (cur) els.assistantQueryInput.value = cur.question || "";
-        }
-      });
-    }
-    if (els.assistantAskForm) {
-      els.assistantAskForm.addEventListener("submit", function (e) {
-        e.preventDefault();
-        if (state.assistantInputLocked) {
-          if (state.activeFaqId) {
-            askAssistant({ id: state.activeFaqId }, true);
-          } else if (state.faqs.length > 0) {
-            askAssistant({ id: state.faqs[0].id }, true);
-          }
-          return;
-        }
-        const q = (els.assistantQueryInput && els.assistantQueryInput.value || "").trim();
-        if (!q) return;
-        askAssistant({ question: q }, true);
-      });
-    }
-    if (els.assistantQuickActionBtn) {
-      els.assistantQuickActionBtn.addEventListener("click", function () {
-        const act = state.activeQuickAction;
-        if (!act || !act.prompt) return;
-        closeAssistantModal();
-        setRoute("create");
-        state.autoVideoPromptApplied = false;
-        els.promptInput.value = act.prompt;
-        setMediaType(act.media_type === "video" ? "video" : "photo");
-        if (act.media_type === "video" && act.duration_sec) {
-          setVideoDuration(act.duration_sec);
-        }
-        autoResizeTextarea();
-        updateGenerateAvailability();
-        els.promptInput.focus();
-      });
+    if (els.assistantAskBtn) {
+      els.assistantAskBtn.addEventListener("click", sendSelectedAssistantQuestion);
     }
 
     window.addEventListener("keydown", function (e) {
@@ -2206,6 +2078,7 @@
   applyTheme(state.theme);
   applySidebarCollapsed(false);
   setMediaType("photo");
+  resetAssistantView();
   bindEvents();
   checkSession();
 })();

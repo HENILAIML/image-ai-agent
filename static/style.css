@@ -1971,26 +1971,43 @@ a:focus-visible {
   color: var(--muted);
 }
 
-.assistant-ask-form {
+.assistant-selected-row {
   display: flex;
-  gap: 8px;
-  align-items: center;
+  gap: 10px;
+  align-items: stretch;
 }
 
-.assistant-ask-form input {
+.assistant-selected-card {
   flex: 1;
   min-width: 0;
-  padding: 8px 12px;
+  padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--border-strong);
   background: var(--input-bg);
-  color: var(--text);
-  font-size: 0.88rem;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
-.assistant-ask-form input:disabled {
-  opacity: 0.82;
-  cursor: not-allowed;
+.assistant-selected-label {
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.assistant-selected-q {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.assistant-send-btn {
+  align-self: stretch;
+  min-width: 78px;
 }
 
 .assistant-body {

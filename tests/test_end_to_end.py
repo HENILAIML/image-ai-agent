@@ -104,8 +104,11 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert "nav-assistant" in html
     assert html.index("nav-gallery") < html.index("nav-assistant")
     assert "assistant-modal" in html
-    assert 'id="assistant-query-input" placeholder="Select a question below..." autocomplete="off" disabled' in html
-    assert "assistant-unlock-btn" in html
+    assert "assistant-selected-card" in html
+    assert 'id="assistant-ask-btn" disabled' in html
+    assert "Pick a question to get started." in html
+    assert "assistant-query-input" not in html
+    assert "assistant-unlock-btn" not in html
     assert html.index("assistant-answer-card") < html.index("assistant-faq-list")
     assert "assistant-hr-banner" in html
     assert 'id="media-photo-btn" data-media="photo" aria-pressed="true"' in html

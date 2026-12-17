@@ -394,23 +394,21 @@
         </button>
       </div>
 
-      <form class="assistant-ask-form" id="assistant-ask-form">
-        <label for="assistant-query-input" class="sr-only">Selected question</label>
-        <input type="text" id="assistant-query-input" placeholder="Select a question below..." autocomplete="off" disabled>
-        <button type="button" class="btn btn-outline btn-sm" id="assistant-unlock-btn" aria-pressed="false" title="Allow typing a custom question">Type custom</button>
-        <button type="submit" class="btn btn-primary btn-sm" id="assistant-ask-btn">Send</button>
-      </form>
+      <div class="assistant-selected-row">
+        <div class="assistant-selected-card" id="assistant-selected-card">
+          <span class="assistant-selected-label" id="assistant-selected-label">SELECTED QUESTION</span>
+          <p class="assistant-selected-q" id="assistant-selected-q">Pick a question to get started.</p>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm assistant-send-btn" id="assistant-ask-btn" disabled>Send</button>
+      </div>
 
       <div class="assistant-body">
         <div class="assistant-answer-card" id="assistant-answer-card">
           <div class="assistant-answer-meta">
-            <span class="assistant-answer-cat" id="assistant-answer-cat">Question 1 · Studio</span>
-            <h3 class="assistant-answer-q" id="assistant-answer-q">What is this HK DigiVerse AI Studio?</h3>
+            <span class="assistant-answer-cat" id="assistant-answer-cat">ANSWER</span>
+            <h3 class="assistant-answer-q" id="assistant-answer-q">Pick a question to get started.</h3>
           </div>
-          <p class="assistant-answer-text" id="assistant-answer-text"></p>
-          <div class="assistant-answer-actions" id="assistant-answer-actions" hidden>
-            <button type="button" class="btn btn-primary btn-sm" id="assistant-quick-action-btn"></button>
-          </div>
+          <p class="assistant-answer-text" id="assistant-answer-text">Select a question below and click Send to view the answer.</p>
         </div>
 
         <div class="assistant-faq-section">
@@ -421,7 +419,7 @@
 
       <div class="assistant-hr-banner" id="assistant-hr-banner" role="note">
         <strong>Model not working or facing a problem?</strong>
-        <span id="assistant-hr-text">Please reach out to HR for any model or technical issues.</span>
+        <span id="assistant-hr-text">If any model is not working or you face a problem, please reach out to HR.</span>
       </div>
     </div>
   </div>
