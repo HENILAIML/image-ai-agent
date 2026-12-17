@@ -1916,10 +1916,6 @@ a:focus-visible {
   .page-gallery {
     padding: 16px 14px 28px;
   }
-
-  .assistant-body {
-    grid-template-columns: 1fr;
-  }
 }
 
 .header-right {
@@ -1947,11 +1943,12 @@ a:focus-visible {
   padding: 6px 10px;
   border-radius: 8px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--surface-elevated);
 }
 
 .assistant-dialog {
-  width: min(820px, 95vw);
+  width: min(840px, 95vw);
+  max-width: 840px;
   max-height: 88vh;
   display: flex;
   flex-direction: column;
@@ -1985,8 +1982,8 @@ a:focus-visible {
   min-width: 0;
   padding: 8px 12px;
   border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  background: var(--input-bg);
   color: var(--text);
   font-size: 0.88rem;
 }
@@ -2012,7 +2009,7 @@ a:focus-visible {
   text-align: left;
   width: 100%;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--surface-elevated);
   color: var(--text-soft);
   padding: 8px 10px;
   border-radius: 10px;
@@ -2046,7 +2043,7 @@ a:focus-visible {
 .assistant-answer-card {
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--surface);
+  background: var(--surface-elevated);
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -2092,7 +2089,7 @@ a:focus-visible {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 9px 12px;
-  background: var(--surface);
+  background: var(--surface-elevated);
   font-size: 0.8rem;
   color: var(--text-soft);
   display: flex;
@@ -2103,4 +2100,26 @@ a:focus-visible {
 
 .assistant-hr-banner strong {
   color: var(--text);
+}
+
+@media (max-width: 820px) {
+  .video-length-controls {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: none;
+    width: 100%;
+  }
+
+  .assistant-body {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+
+  .assistant-faq-list {
+    max-height: 170px;
+  }
+
+  .assistant-answer-card {
+    max-height: none;
+  }
 }
