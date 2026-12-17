@@ -101,6 +101,8 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert "Max 10s" in html
     assert "sharp-video-prompt-btn" in html
     assert "assistant-open-btn" in html
+    assert "nav-assistant" in html
+    assert html.index("nav-gallery") < html.index("nav-assistant")
     assert "assistant-modal" in html
     assert "assistant-hr-banner" in html
     assert 'id="media-photo-btn" data-media="photo" aria-pressed="true"' in html
@@ -920,24 +922,19 @@ def test_19_no_model_help_agent_and_hr_support(client):
     assert "HR" in faqs_data["hr_notice"]
     assert "10-second" in faqs_data["sharp_video_prompt"]
 
-    ids = {f["id"] for f in faqs_data["faqs"]}
-    assert {
-        "what_is_studio",
-        "how_to_select_mode",
-        "how_first_image",
-        "how_first_video",
-        "photo_work",
-        "photo_time",
-        "best_photo_prompts",
-        "video_spec",
-        "hr_support",
-    }.issubset(ids)
+    ids = [f["id"] for f in faqs_data["faqs"]]
+    assert ids == ["what_is_studio", "photo_guide", "video_guide", "hr_support"]
+    assert faqs_data["faqs"][0]["question"] == "What is this AI Studio?"
 
-    # Consistent predefined Video Specification answer every time
-    spec1 = client.post("/api/assistant/ask", json={"id": "video_spec"}).get_json()
+    # Consistent predefined Photo & Video answers
+    photo_ans = client.post("/api/assistant/ask", json={"id": "photo_guide"}).get_json()
+    assert photo_ans["id"] == "photo_guide"
+    assert photo_ans["quick_action"]["media_type"] == "photo"
+
+    spec1 = client.post("/api/assistant/ask", json={"id": "video_guide"}).get_json()
     spec2 = client.post("/api/assistant/ask", json={"question": "What is the specification of video?"}).get_json()
-    assert spec1["id"] == "video_spec"
-    assert spec2["id"] == "video_spec"
+    assert spec1["id"] == "video_guide"
+    assert spec2["id"] == "video_guide"
     assert spec1["answer"] == spec2["answer"]
     assert "10 seconds" in spec1["answer"]
     assert "Stop" in spec1["answer"] and "Edit" in spec1["answer"]

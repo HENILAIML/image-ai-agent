@@ -55,6 +55,7 @@
 
     navCreate: document.getElementById("nav-create"),
     navGallery: document.getElementById("nav-gallery"),
+    navAssistant: document.getElementById("nav-assistant"),
     galleryBadge: document.getElementById("gallery-badge"),
 
     promptsCount: document.getElementById("prompts-count"),
@@ -1857,6 +1858,12 @@
 
     els.navCreate.addEventListener("click", startNewGeneration);
     els.navGallery.addEventListener("click", function () { setRoute("gallery"); });
+    if (els.navAssistant) {
+      els.navAssistant.addEventListener("click", function () {
+        closeMobileSidebar();
+        openAssistantModal("");
+      });
+    }
 
     els.mediaPhotoBtn.addEventListener("click", function () { setMediaType("photo"); });
     els.mediaVideoBtn.addEventListener("click", function () { setMediaType("video"); });
