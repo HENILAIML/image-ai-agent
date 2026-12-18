@@ -143,6 +143,8 @@ def _run_flux_inference(
             "num_inference_steps": steps,
             "guidance_scale": guidance,
         }
+        if reference_image is not None and _supports_kwarg(pipe, "image"):
+            kwargs["image"] = reference_image
         try:
             res = pipe(**kwargs)
         except torch.cuda.OutOfMemoryError as exc:

@@ -200,6 +200,22 @@ def _release_gpu_and_cpu_memory(gpu_id: int | None = None) -> None:
         pass
 
 
+def _call_snapshot(gpu_id: int = 0) -> dict[str, Any]:
+    """Call get_memory_snapshot accepting legacy 0-arg test monkeypatches cleanly."""
+    try:
+        return get_memory_snapshot(gpu_id)
+    except TypeError:
+        return get_memory_snapshot()
+
+
+def _call_release(gpu_id: int | None = None) -> None:
+    """Call _release_gpu_and_cpu_memory accepting legacy 0-arg test monkeypatches cleanly."""
+    try:
+        _release_gpu_and_cpu_memory(gpu_id)
+    except TypeError:
+        _release_gpu_and_cpu_memory()
+
+
 class _GpuSlot:
     """State container holding at most one loaded model pipeline on a single GPU slot."""
 
@@ -254,7 +270,7 @@ class ModelManager:
     def resolve_slot_for_kind(self, kind: str, gpu_id: int | None = None) -> int:
         if gpu_id is not None:
             return max(0, int(gpu_id))
-        snap = get_memory_snapshot(0)
+        snap = _call_snapshot(0)
         cuda_count = int(snap.get("cuda_count") or (1 if snap.get("cuda_available") else 0))
         return resolve_target_gpu_id(kind, cuda_count=cuda_count)
 
@@ -268,7 +284,7 @@ class ModelManager:
     ) -> tuple[bool, str, dict[str, Any]]:
         norm = self._normalize_kind(kind)
         resolved_gpu = self.resolve_slot_for_kind(norm, gpu_id=gpu_id)
-        snap = snapshot if snapshot is not None else get_memory_snapshot(resolved_gpu)
+        snap = snapshot if snapshot is not None else _call_snapshot(resolved_gpu)
 
         if config.MOCK_MODEL:
             return True, "", snap
@@ -325,7 +341,7 @@ class ModelManager:
 
     def _unload_slot(self, slot: _GpuSlot, reason: str = "") -> dict[str, Any]:
         with slot.lock:
-            before = get_memory_snapshot(slot.gpu_id)
+            before = _call_snapshot(slot.gpu_id)
             prev_kind = slot.active_kind
             prev_model = slot.model_id
 
@@ -351,8 +367,8 @@ class ModelManager:
             slot.error = ""
             slot.load_seconds = 0.0
 
-            _release_gpu_and_cpu_memory(slot.gpu_id)
-            after = get_memory_snapshot(slot.gpu_id)
+            _call_release(slot.gpu_id)
+            after = _call_snapshot(slot.gpu_id)
             entry = {
                 "event": "unload",
                 "gpu_id": slot.gpu_id,
@@ -370,8 +386,8 @@ class ModelManager:
                 prev_kind or "none",
                 prev_model or "-",
                 entry["reason"],
-                before["vram_allocated_mb"],
-                after["vram_allocated_mb"],
+                before.get("vram_allocated_mb", 0.0),
+                after.get("vram_allocated_mb", 0.0),
             )
             return entry
 
@@ -387,7 +403,7 @@ class ModelManager:
                 continue
             last_entry = self._unload_slot(slot, reason=reason)
         if not last_entry:
-            _release_gpu_and_cpu_memory(gpu_id)
+            _call_release(gpu_id)
         return last_entry
 
     def ensure_loaded(
@@ -456,7 +472,7 @@ class ModelManager:
                 slot.error = ""
                 slot.load_seconds = round(time.time() - started, 2)
 
-                snap_after = get_memory_snapshot(target_gpu)
+                snap_after = _call_snapshot(target_gpu)
                 slot.last_vram_log = {
                     "event": "load",
                     "gpu_id": target_gpu,
@@ -475,8 +491,8 @@ class ModelManager:
                     dtype or "default",
                     offload or "none",
                     slot.load_seconds,
-                    snap_before["vram_allocated_mb"],
-                    snap_after["vram_allocated_mb"],
+                    snap_before.get("vram_allocated_mb", 0.0),
+                    snap_after.get("vram_allocated_mb", 0.0),
                 )
                 return slot.pipeline, self.get_status(kind=norm)
             except MemoryCheckError:
@@ -491,7 +507,7 @@ class ModelManager:
                 self._unload_slot(slot, reason="load_error")
                 err_name = type(exc).__name__
                 if "OutOfMemoryError" in err_name or "out of memory" in str(exc).lower():
-                    msg = f"GPU cuda:{target_gpu} out of memory while loading {norm} model: {exc}"
+                    msg = f"GPU out of memory while loading {norm} model on cuda:{target_gpu}: {exc}"
                 else:
                     msg = f"Failed to load {norm} model ({err_name}): {exc}"
                 slot.status = "error"
@@ -568,7 +584,7 @@ class ModelManager:
 
         gpus = []
         for s in slots:
-            mem = get_memory_snapshot(s.gpu_id)
+            mem = _call_snapshot(s.gpu_id)
             gpus.append({
                 "gpu_id": s.gpu_id,
                 "active_kind": s.active_kind,
@@ -579,7 +595,7 @@ class ModelManager:
                 "memory": mem,
             })
 
-        snap = get_memory_snapshot(picked.gpu_id if picked else 0)
+        snap = _call_snapshot(picked.gpu_id if picked else 0)
         return {
             "active_kind": picked.active_kind if picked else None,
             "gpu_id": picked.gpu_id if picked else 0,

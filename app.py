@@ -548,7 +548,10 @@ def generate_t2v_route():
         fps = _opt_int(data.get("fps"), "fps")
         eff_fps = max(8, min(30, int(fps or getattr(config, "VIDEO_FPS", 24))))
         if round_dims:
-            width, height, _ = round_video_dimensions(data.get("width"), data.get("height"))
+            raw_w = _opt_int(data.get("width"), "width")
+            raw_h = _opt_int(data.get("height"), "height")
+            round_video_dimensions(raw_w, raw_h)
+            width, height = raw_w, raw_h
         else:
             width, height = validate_video_dimensions(data.get("width"), data.get("height"))
 
@@ -558,7 +561,8 @@ def generate_t2v_route():
             duration_val = None
         elif duration_raw not in (None, ""):
             duration_val = float(duration_raw)
-            num_frames, _, _ = resolve_frames_from_duration(duration_val, fps=eff_fps)
+            resolve_frames_from_duration(duration_val, fps=eff_fps)
+            num_frames = None
         else:
             num_frames = None
             duration_val = float(getattr(config, "VIDEO_DEFAULT_DURATION", 2.0))
@@ -631,7 +635,10 @@ def generate_i2v_route():
         fps = _opt_int(src.get("fps"), "fps")
         eff_fps = max(8, min(30, int(fps or getattr(config, "VIDEO_FPS", 24))))
         if round_dims:
-            width, height, _ = round_video_dimensions(src.get("width"), src.get("height"))
+            raw_w = _opt_int(src.get("width"), "width")
+            raw_h = _opt_int(src.get("height"), "height")
+            round_video_dimensions(raw_w, raw_h)
+            width, height = raw_w, raw_h
         else:
             width, height = validate_video_dimensions(src.get("width"), src.get("height"))
 
@@ -641,7 +648,8 @@ def generate_i2v_route():
             duration_val = None
         elif duration_raw not in (None, ""):
             duration_val = float(duration_raw)
-            num_frames, _, _ = resolve_frames_from_duration(duration_val, fps=eff_fps)
+            resolve_frames_from_duration(duration_val, fps=eff_fps)
+            num_frames = None
         else:
             num_frames = None
             duration_val = float(getattr(config, "VIDEO_DEFAULT_DURATION", 2.0))

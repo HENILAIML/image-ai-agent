@@ -497,7 +497,9 @@ def _export_mp4_atomic(frames: list[Any], out_path: Path, fps: int) -> None:
 
         h, w = pil_or_np[0].shape[:2]
         writer = None
-        for fourcc in ("avc1", "mp4v"):
+        # On Windows without imageio-ffmpeg, OpenCV's avc1/OpenH264 probe can raise fatal 0xc0000008 in threads.
+        fourccs = ("mp4v", "avc1") if os.name == "nt" else ("avc1", "mp4v")
+        for fourcc in fourccs:
             cand = cv2.VideoWriter(str(tmp_path), cv2.VideoWriter_fourcc(*fourcc), float(fps), (w, h))
             if cand.isOpened():
                 writer = cand
