@@ -95,9 +95,6 @@
     mediaToggle: document.getElementById("media-toggle"),
     mediaPhotoBtn: document.getElementById("media-photo-btn"),
     mediaI2iBtn: document.getElementById("media-i2i-btn"),
-    imageOptionsControls: document.getElementById("image-options-controls"),
-    imageRatioSelect: document.getElementById("image-ratio-select"),
-    imageStepsSelect: document.getElementById("image-steps-select"),
     promptInput: document.getElementById("prompt-input"),
     clearPromptBtn: document.getElementById("clear-prompt-btn"),
     generateBtn: document.getElementById("generate-btn"),
@@ -206,10 +203,6 @@
       els.mediaI2iBtn.setAttribute("aria-pressed", String(nextType === "i2i"));
     }
     els.mediaPhotoBtn.setAttribute("aria-pressed", String(nextType === "photo"));
-
-    if (els.imageOptionsControls) {
-      els.imageOptionsControls.hidden = false;
-    }
 
     els.mediaToggle.classList.remove("attention");
     els.promptInput.placeholder = nextType === "i2i"
@@ -1403,11 +1396,6 @@
 
     const refDataUrl = refFile ? await fileToDataUrl(refFile) : sourceImageUrl;
 
-    const imgRatioRaw = (els.imageRatioSelect && els.imageRatioSelect.value) || "auto";
-    const imgFixedPx = (imgRatioRaw === "512" || imgRatioRaw === "768") ? parseInt(imgRatioRaw, 10) : null;
-    const imgRatio = imgFixedPx ? "1:1" : imgRatioRaw;
-    const imgSteps = parseInt((els.imageStepsSelect && els.imageStepsSelect.value) || "4", 10) || 4;
-
     showNotice(els.generateError, "");
     els.promptInput.value = "";
     autoResizeTextarea();
@@ -1421,12 +1409,6 @@
           const formData = new FormData();
           formData.append("image", refFile, refFile.name || "reference.png");
           formData.append("prompt", prompt);
-          formData.append("aspect_ratio", imgRatio);
-          if (imgFixedPx) {
-            formData.append("width", String(imgFixedPx));
-            formData.append("height", String(imgFixedPx));
-          }
-          formData.append("steps", String(imgSteps));
           res = await fetch("/api/generate/image-to-image", {
             method: "POST",
             headers: authHeaders(),
@@ -1440,11 +1422,7 @@
             credentials: "same-origin",
             body: JSON.stringify({
               source_image_id: sourceImageId,
-              prompt: prompt,
-              aspect_ratio: imgRatio,
-              width: imgFixedPx || undefined,
-              height: imgFixedPx || undefined,
-              steps: imgSteps
+              prompt: prompt
             })
           });
         }
@@ -1454,11 +1432,7 @@
           headers: authHeaders({ "Content-Type": "application/json" }),
           credentials: "same-origin",
           body: JSON.stringify({
-            prompt: prompt,
-            aspect_ratio: imgRatio,
-            width: imgFixedPx || undefined,
-            height: imgFixedPx || undefined,
-            steps: imgSteps
+            prompt: prompt
           })
         });
       }

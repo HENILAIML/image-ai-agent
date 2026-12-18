@@ -171,6 +171,9 @@ def test_unit_video_routes_and_buttons_removed(studio_client):
     assert home.status_code == 200
     html = home.get_data(as_text=True)
     for removed_id in (
+        "image-options-controls",
+        "image-ratio-select",
+        "image-steps-select",
         "media-video-btn",
         "media-i2v-btn",
         "video-length-controls",
@@ -180,6 +183,19 @@ def test_unit_video_routes_and_buttons_removed(studio_client):
         "sharp-video-prompt-btn",
     ):
         assert removed_id not in html
+
+    # Default size without prompt hint is 1024x1024; prompt hint sizes dynamically
+    def_res = studio_client.post("/api/generate/text-to-image", json={"prompt": "minimalist glass sculpture"})
+    assert def_res.status_code == 202
+    def_done = _poll_job_done(studio_client, def_res.get_json()["id"])
+    assert def_done["status"] == "done"
+    assert (def_done["result"]["width"], def_done["result"]["height"]) == (1024, 1024)
+
+    dyn_res = studio_client.post("/api/generate/text-to-image", json={"prompt": "wide desert highway 16:9"})
+    assert dyn_res.status_code == 202
+    dyn_done = _poll_job_done(studio_client, dyn_res.get_json()["id"])
+    assert dyn_done["status"] == "done"
+    assert dyn_done["result"]["width"] > dyn_done["result"]["height"]
 
     for post_path in (
         "/api/generate/text-to-video",

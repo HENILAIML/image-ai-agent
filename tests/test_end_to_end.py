@@ -82,8 +82,11 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert res.status_code == 200
     html = res.get_data(as_text=True)
 
-    # Zero size inputs/presets, includes custom logo & prompt-bar photo upload
+    # Zero size/step inputs or presets, includes custom logo & prompt-bar photo upload
     assert "preset-select" not in html
+    assert "image-options-controls" not in html
+    assert "image-ratio-select" not in html
+    assert "image-steps-select" not in html
     assert "width-input" not in html
     assert "height-input" not in html
     assert 'type="number"' not in html
