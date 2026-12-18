@@ -21,9 +21,26 @@ from generator import (
     list_user_jobs,
     read_history,
     read_prompts,
-    resolve_video_duration,
+    read_video_history,
     stop_job,
     user_owns_file,
+)
+from services.image_service import (
+    generate_image_to_image,
+    generate_text_to_image,
+    resolve_image_dimensions,
+    resolve_image_steps,
+)
+from services.job_queue import job_queue
+from services.model_manager import model_manager
+from services.video_service import (
+    generate_video,
+    resolve_frames_from_duration,
+    round_video_dimensions,
+    validate_and_load_uploaded_image,
+    validate_video_dimensions,
+    validate_video_frames,
+    validate_video_steps,
 )
 from vision_prompt import extract_embedded_image
 
@@ -60,24 +77,57 @@ def index():
 
 
 @app.get("/health")
+@app.get("/api/health")
 def health():
     db_ok = db.check_db_health()
     state = model_loader.get_state()
+    mgr_status = model_manager.get_status()
+    q_stats = job_queue.stats()
+    mem = mgr_status.get("memory", {})
     code = 200 if db_ok else 503
     payload = {
+        "ok": bool(db_ok),
         "status": "ok" if db_ok else "degraded",
         "db": "ok" if db_ok else "error",
         "db_backend": db.backend_name(),
         "model": state.get("status", "idle"),
         "can_run_flux": state.get("can_run_flux", True),
-        "total_ram_gb": state.get("total_ram_gb", 0.0),
-        "avail_ram_gb": state.get("avail_ram_gb", 0.0),
+        "total_ram_gb": mem.get("ram_total_gb", state.get("total_ram_gb", 0.0)),
+        "avail_ram_gb": mem.get("ram_avail_gb", state.get("avail_ram_gb", 0.0)),
+        "loaded_model": {
+            "kind": mgr_status.get("active_kind"),
+            "model_id": mgr_status.get("model_id", ""),
+            "status": mgr_status.get("status", "idle"),
+            "dtype": mgr_status.get("dtype", ""),
+            "offload": mgr_status.get("offload", ""),
+        },
+        "vram": {
+            "cuda_available": mem.get("cuda_available", False),
+            "gpu_name": mem.get("gpu_name", ""),
+            "total_gb": mem.get("vram_total_gb", 0.0),
+            "free_gb": mem.get("vram_free_gb", 0.0),
+            "allocated_mb": mem.get("vram_allocated_mb", 0.0),
+            "reserved_mb": mem.get("vram_reserved_mb", 0.0),
+        },
+        "ram": {
+            "total_gb": mem.get("ram_total_gb", 0.0),
+            "avail_gb": mem.get("ram_avail_gb", 0.0),
+        },
+        "disk_free_gb": mem.get("disk_free_gb", 0.0),
+        "gpus": mgr_status.get("gpus", []),
+        "queue_length": q_stats.get("queue_length", 0),
         "hr_notice": config.get_hr_notice(),
         "models": {
             "generator": {
                 "status": state.get("status", "idle"),
                 "model": state.get("model", config.MODEL_PATH),
                 "mock_mode": state.get("mock_mode", config.MOCK_MODEL),
+            },
+            "video": {
+                "model": config.VIDEO_MODEL_PATH or config.VIDEO_MODEL_REPO,
+                "checkpoint": config.VIDEO_CHECKPOINT_FILE,
+                "backend": config.VIDEO_BACKEND,
+                "mock_mode": config.MOCK_MODEL,
             },
             "assistant": {
                 "status": "ready",
@@ -191,6 +241,30 @@ def status():
     if not config.MOCK_MODEL:
         model_loader.check_preflight()
     payload = model_loader.get_state()
+    mgr_status = model_manager.get_status()
+    mem = mgr_status.get("memory", {})
+    payload["loaded_model"] = {
+        "kind": mgr_status.get("active_kind"),
+        "model_id": mgr_status.get("model_id", ""),
+        "status": mgr_status.get("status", "idle"),
+    }
+    payload["vram"] = {
+        "cuda_available": mem.get("cuda_available", False),
+        "gpu_name": mem.get("gpu_name", ""),
+        "total_gb": mem.get("vram_total_gb", 0.0),
+        "free_gb": mem.get("vram_free_gb", 0.0),
+        "allocated_mb": mem.get("vram_allocated_mb", 0.0),
+    }
+    payload["ram"] = {
+        "total_gb": mem.get("ram_total_gb", 0.0),
+        "avail_gb": mem.get("ram_avail_gb", 0.0),
+    }
+    payload["disk_free_gb"] = mem.get("disk_free_gb", 0.0)
+    payload["gpus"] = mgr_status.get("gpus", [])
+    payload["queue_length"] = job_queue.stats().get("queue_length", 0)
+    payload["video_model"] = config.VIDEO_MODEL_REPO
+    payload["video_checkpoint"] = config.VIDEO_CHECKPOINT_FILE
+    payload["video_backend"] = config.VIDEO_BACKEND
     payload["hr_notice"] = config.get_hr_notice()
     return jsonify(payload)
 
@@ -258,27 +332,27 @@ def _parse_generate_request(default_media: str = "photo"):
     if len(prompt) > 4000:
         raise ValueError("The prompt is too long. Keep it under 4000 characters.")
 
-    duration_sec = resolve_video_duration(prompt, duration_raw) if media_type == "video" else 0.0
-    return prompt, ref_image, media_type, duration_sec
+    return prompt, ref_image, media_type, duration_raw
 
 
 @app.post("/api/generate")
 @auth.login_required
 def generate():
     try:
-        prompt, ref_image, media_type, duration_sec = _parse_generate_request(default_media="photo")
+        prompt, ref_image, media_type, duration_raw = _parse_generate_request(default_media="photo")
     except ValueError as err:
         return jsonify({"error": str(err)}), 400
 
-    if not config.MOCK_MODEL:
-        ok, preflight_msg = model_loader.check_preflight()
-        if not ok:
-            return jsonify({"error": preflight_msg}), 503
+    if media_type == "photo":
+        if not config.MOCK_MODEL:
+            ok, preflight_msg = model_loader.check_preflight()
+            if not ok:
+                return jsonify({"error": preflight_msg}), 503
 
-    state = model_loader.get_state()
-    if state["status"] != "ready":
-        msg = state.get("error") or state.get("preflight_error") or "The model is still loading. Wait a moment and try again."
-        return jsonify({"error": msg}), 503
+        state = model_loader.get_state()
+        if state["status"] != "ready":
+            msg = state.get("error") or state.get("preflight_error") or "The model is still loading. Wait a moment and try again."
+            return jsonify({"error": msg}), 503
 
     try:
         record = generate_image(
@@ -286,7 +360,7 @@ def generate():
             username=g.current_user,
             reference_image=ref_image,
             media_type=media_type,
-            duration_sec=duration_sec,
+            duration_sec=duration_raw,
         )
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
@@ -295,11 +369,362 @@ def generate():
     return jsonify(record)
 
 
+def _opt_int(val, name: str) -> int | None:
+    if val is None or val == "":
+        return None
+    try:
+        return int(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be an integer.") from exc
+
+
+def _opt_float(val, name: str) -> float | None:
+    if val is None or val == "":
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a number.") from exc
+
+
+@app.post("/api/generate/text-to-image")
+@auth.login_required
+def generate_t2i_route():
+    data = request.get_json(silent=True) or {}
+    prompt = (data.get("prompt") or "").strip()
+    if not prompt:
+        return jsonify({"error": "Write a prompt first."}), 400
+    if len(prompt) > 4000:
+        return jsonify({"error": "The prompt is too long. Keep it under 4000 characters."}), 400
+
+    try:
+        width = _opt_int(data.get("width"), "width")
+        height = _opt_int(data.get("height"), "height")
+        steps = _opt_int(data.get("steps"), "steps")
+        guidance = _opt_float(data.get("guidance"), "guidance")
+        seed = _opt_int(data.get("seed"), "seed")
+        aspect_ratio = (data.get("aspect_ratio") or "").strip() or None
+        negative_prompt = (data.get("negative_prompt") or "").strip()
+        req_w, req_h = resolve_image_dimensions(prompt, width=width, height=height, aspect_ratio=aspect_ratio)
+        req_steps = resolve_image_steps(steps)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    username = g.current_user
+
+    def _runner(ctx):
+        return generate_text_to_image(
+            prompt=prompt,
+            username=username,
+            width=req_w,
+            height=req_h,
+            aspect_ratio=aspect_ratio,
+            steps=req_steps,
+            guidance=guidance,
+            negative_prompt=negative_prompt,
+            seed=seed,
+            cancel_event=ctx.cancel_event,
+            ctx=ctx,
+        )
+
+    job = job_queue.enqueue("text-to-image", username=username, prompt=prompt, runner=_runner)
+    return jsonify(job), 202
+
+
+def _load_image_from_id(source_image_id: str, username: str) -> tuple[Image.Image, str]:
+    """Validate ownership and read a previously generated image from OUTPUT_DIR by id."""
+    if any(sep in source_image_id for sep in ("/", "\\", "..")):
+        raise ValueError("Invalid source_image_id.")
+    rec = db.get_image_by_id(source_image_id, (username or "default").strip().lower())
+    if rec is None:
+        raise FileNotFoundError("Source image not found.")
+    fname = Path(rec["filename"]).name
+    img_file = (config.OUTPUT_DIR / fname).resolve()
+    if config.OUTPUT_DIR.resolve() not in img_file.parents or not img_file.is_file():
+        raise FileNotFoundError("Source image file is missing on disk.")
+    try:
+        with Image.open(img_file) as im:
+            rgb = im.convert("RGB")
+    except Exception as exc:
+        raise ValueError("Could not open source image.") from exc
+    desc = (rec.get("user_prompt") or rec.get("prompt") or "").strip()
+    return rgb, desc
+
+
+@app.post("/api/generate/image-to-image")
+@auth.login_required
+def generate_i2i_route():
+    is_multipart = bool(request.content_type and "multipart/form-data" in request.content_type)
+    src = request.form if is_multipart else (request.get_json(silent=True) or {})
+
+    prompt = (src.get("prompt") or "").strip()
+    if len(prompt) > 4000:
+        return jsonify({"error": "The prompt is too long. Keep it under 4000 characters."}), 400
+
+    try:
+        width = _opt_int(src.get("width"), "width")
+        height = _opt_int(src.get("height"), "height")
+        steps = _opt_int(src.get("steps"), "steps")
+        guidance = _opt_float(src.get("guidance"), "guidance")
+        seed = _opt_int(src.get("seed"), "seed")
+        aspect_ratio = (src.get("aspect_ratio") or "").strip() or None
+        negative_prompt = (src.get("negative_prompt") or "").strip()
+        req_w, req_h = resolve_image_dimensions(prompt or "edit image", width=width, height=height, aspect_ratio=aspect_ratio)
+        req_steps = resolve_image_steps(steps)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    ref_img = None
+    tmp_path: Path | None = None
+    uploaded = request.files.get("image") if is_multipart else None
+    source_image_id = (src.get("source_image_id") or "").strip()
+
+    if uploaded and uploaded.filename:
+        try:
+            ref_img, tmp_path = validate_and_load_uploaded_image(uploaded)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+    elif source_image_id:
+        try:
+            ref_img, src_desc = _load_image_from_id(source_image_id, g.current_user)
+            if not prompt:
+                prompt = src_desc
+        except FileNotFoundError as exc:
+            return jsonify({"error": str(exc)}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+    else:
+        return jsonify({"error": "Attach an input image or select a generated image."}), 400
+
+    if not prompt and ref_img is None:
+        if tmp_path is not None and tmp_path.is_file():
+            tmp_path.unlink(missing_ok=True)
+        return jsonify({"error": "Write a prompt first."}), 400
+
+    username = g.current_user
+
+    def _runner(ctx):
+        try:
+            return generate_image_to_image(
+                prompt=prompt,
+                reference_image=ref_img,
+                username=username,
+                width=req_w,
+                height=req_h,
+                aspect_ratio=aspect_ratio,
+                steps=req_steps,
+                guidance=guidance,
+                negative_prompt=negative_prompt,
+                seed=seed,
+                cancel_event=ctx.cancel_event,
+                ctx=ctx,
+            )
+        finally:
+            if tmp_path is not None and tmp_path.is_file():
+                tmp_path.unlink(missing_ok=True)
+
+    try:
+        job = job_queue.enqueue("image-to-image", username=username, prompt=prompt or "Image-to-Image", runner=_runner)
+        return jsonify(job), 202
+    except Exception:
+        if tmp_path is not None and tmp_path.is_file():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+@app.post("/api/generate/text-to-video")
+@app.post("/api/video/text-to-video")
+@auth.login_required
+def generate_t2v_route():
+    data = request.get_json(silent=True) or {}
+    prompt = (data.get("prompt") or "").strip()
+    if not prompt:
+        return jsonify({"error": "Write a video prompt first."}), 400
+    if len(prompt) > 4000:
+        return jsonify({"error": "The prompt is too long. Keep it under 4000 characters."}), 400
+
+    try:
+        round_dims = str(data.get("round_dims", "")).strip().lower() in ("1", "true", "yes")
+        fps = _opt_int(data.get("fps"), "fps")
+        eff_fps = max(8, min(30, int(fps or getattr(config, "VIDEO_FPS", 24))))
+        if round_dims:
+            width, height, _ = round_video_dimensions(data.get("width"), data.get("height"))
+        else:
+            width, height = validate_video_dimensions(data.get("width"), data.get("height"))
+
+        duration_raw = data.get("duration") if "duration" in data else data.get("duration_sec")
+        if data.get("num_frames") not in (None, ""):
+            num_frames = validate_video_frames(data.get("num_frames"))
+            duration_val = None
+        elif duration_raw not in (None, ""):
+            duration_val = float(duration_raw)
+            num_frames, _, _ = resolve_frames_from_duration(duration_val, fps=eff_fps)
+        else:
+            num_frames = None
+            duration_val = float(getattr(config, "VIDEO_DEFAULT_DURATION", 2.0))
+
+        steps = validate_video_steps(data.get("steps"))
+        guidance = _opt_float(data.get("guidance"), "guidance")
+        seed = _opt_int(data.get("seed"), "seed")
+        style = (data.get("style") or "Realistic").strip()
+        camera = (data.get("camera") or "static").strip()
+        negative_prompt = (data.get("negative_prompt") or "").strip()
+        use_enhancer = bool(data.get("use_enhancer", True))
+    except (TypeError, ValueError) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    username = g.current_user
+
+    def _runner(ctx):
+        return generate_video(
+            prompt=prompt,
+            username=username,
+            reference_image=None,
+            style=style,
+            camera=camera,
+            use_enhancer=use_enhancer,
+            negative_prompt=negative_prompt,
+            width=width,
+            height=height,
+            num_frames=num_frames,
+            duration=duration_val,
+            fps=fps,
+            steps=steps,
+            guidance=guidance,
+            seed=seed,
+            round_dims=round_dims,
+            cancel_event=ctx.cancel_event,
+            ctx=ctx,
+        )
+
+    job = job_queue.enqueue("text-to-video", username=username, prompt=prompt, runner=_runner)
+    return jsonify(job), 202
+
+
+@app.post("/api/generate/image-to-video")
+@app.post("/api/video/image-to-video")
+@auth.login_required
+def generate_i2v_route():
+    is_multipart = bool(request.content_type and "multipart/form-data" in request.content_type)
+    src = request.form if is_multipart else (request.get_json(silent=True) or {})
+
+    prompt = (src.get("prompt") or "").strip()
+    if len(prompt) > 4000:
+        return jsonify({"error": "The prompt is too long. Keep it under 4000 characters."}), 400
+
+    source_image_id = (src.get("source_image_id") or "").strip()
+    image_description = (src.get("image_description") or "").strip()
+    fit_mode = (src.get("fit_mode") or "center_crop").strip().lower()
+    style = (src.get("style") or "Realistic").strip()
+    camera = (src.get("camera") or "static").strip()
+    negative_prompt = (src.get("negative_prompt") or "").strip()
+    raw_enh = src.get("use_enhancer")
+    if raw_enh is None:
+        use_enhancer = True
+    elif isinstance(raw_enh, bool):
+        use_enhancer = raw_enh
+    else:
+        use_enhancer = str(raw_enh).strip().lower() not in ("0", "false", "no")
+
+    try:
+        round_dims = str(src.get("round_dims", "")).strip().lower() in ("1", "true", "yes")
+        fps = _opt_int(src.get("fps"), "fps")
+        eff_fps = max(8, min(30, int(fps or getattr(config, "VIDEO_FPS", 24))))
+        if round_dims:
+            width, height, _ = round_video_dimensions(src.get("width"), src.get("height"))
+        else:
+            width, height = validate_video_dimensions(src.get("width"), src.get("height"))
+
+        duration_raw = src.get("duration") if src.get("duration") not in (None, "") else src.get("duration_sec")
+        if src.get("num_frames") not in (None, ""):
+            num_frames = validate_video_frames(src.get("num_frames"))
+            duration_val = None
+        elif duration_raw not in (None, ""):
+            duration_val = float(duration_raw)
+            num_frames, _, _ = resolve_frames_from_duration(duration_val, fps=eff_fps)
+        else:
+            num_frames = None
+            duration_val = float(getattr(config, "VIDEO_DEFAULT_DURATION", 2.0))
+
+        steps = validate_video_steps(src.get("steps"))
+        guidance = _opt_float(src.get("guidance"), "guidance")
+        seed = _opt_int(src.get("seed"), "seed")
+        if fit_mode not in ("center_crop", "letterbox"):
+            raise ValueError("fit_mode must be 'center_crop' or 'letterbox'.")
+    except (TypeError, ValueError) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    ref_img = None
+    tmp_path: Path | None = None
+    uploaded = request.files.get("image") if is_multipart else None
+
+    if uploaded and uploaded.filename:
+        try:
+            ref_img, tmp_path = validate_and_load_uploaded_image(uploaded)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+    elif source_image_id:
+        try:
+            ref_img, found_desc = _load_image_from_id(source_image_id, g.current_user)
+            if not image_description:
+                image_description = found_desc
+        except FileNotFoundError as exc:
+            return jsonify({"error": str(exc)}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+    else:
+        return jsonify({"error": "Upload an image or provide source_image_id."}), 400
+
+    if not prompt and not image_description:
+        if tmp_path is not None and tmp_path.is_file():
+            tmp_path.unlink(missing_ok=True)
+        return jsonify({"error": "Write a motion prompt first."}), 400
+
+    username = g.current_user
+
+    def _runner(ctx):
+        try:
+            return generate_video(
+                prompt=prompt,
+                username=username,
+                reference_image=ref_img,
+                source_image_id=source_image_id,
+                image_description=image_description,
+                style=style,
+                camera=camera,
+                use_enhancer=use_enhancer,
+                negative_prompt=negative_prompt,
+                fit_mode=fit_mode,
+                width=width,
+                height=height,
+                num_frames=num_frames,
+                duration=duration_val,
+                fps=fps,
+                steps=steps,
+                guidance=guidance,
+                seed=seed,
+                round_dims=round_dims,
+                cancel_event=ctx.cancel_event,
+                ctx=ctx,
+            )
+        finally:
+            if tmp_path is not None and tmp_path.is_file():
+                tmp_path.unlink(missing_ok=True)
+
+    try:
+        job = job_queue.enqueue("image-to-video", username=username, prompt=prompt or image_description, runner=_runner)
+        return jsonify(job), 202
+    except Exception:
+        if tmp_path is not None and tmp_path.is_file():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
 @app.post("/api/jobs")
 @auth.login_required
 def create_job():
     try:
-        prompt, ref_image, media_type, duration_sec = _parse_generate_request(default_media="")
+        prompt, ref_image, media_type, duration_raw = _parse_generate_request(default_media="")
     except ValueError as err:
         return jsonify({"error": str(err)}), 400
 
@@ -309,7 +734,7 @@ def create_job():
             username=g.current_user,
             media_type=media_type,
             reference_image=ref_image,
-            duration_sec=duration_sec,
+            duration_sec=duration_raw,
         )
         return jsonify(job), 202
     except ValueError as err:
@@ -322,6 +747,25 @@ def create_job():
 @auth.login_required
 def get_jobs():
     return jsonify(list_user_jobs(g.current_user))
+
+
+@app.get("/api/jobs/<job_id>")
+@app.get("/api/video/status/<job_id>")
+@auth.login_required
+def get_job_status(job_id):
+    job = job_queue.get_job(job_id, g.current_user)
+    if job is None:
+        return jsonify({"error": "Job not found."}), 404
+    return jsonify(job)
+
+
+@app.post("/api/jobs/<job_id>/cancel")
+@auth.login_required
+def cancel_job_v2(job_id):
+    job = job_queue.cancel_job(job_id, g.current_user)
+    if job is None:
+        return jsonify({"error": "Job not found."}), 404
+    return jsonify(job)
 
 
 @app.post("/api/jobs/<job_id>/stop")
@@ -345,6 +789,12 @@ def remove_job(job_id):
 @auth.login_required
 def history():
     return jsonify(read_history(username=g.current_user))
+
+
+@app.get("/api/video/history")
+@auth.login_required
+def video_history():
+    return jsonify(read_video_history(username=g.current_user))
 
 
 @app.get("/api/prompts")
@@ -372,7 +822,8 @@ def outputs(filename):
     if config.OUTPUT_DIR.resolve() not in target.parents or not target.is_file():
         return jsonify({"error": "Media file not found."}), 404
     as_attachment = request.args.get("download") == "1"
-    mime = "video/webm" if safe_name.lower().endswith(".webm") else "image/png"
+    lower = safe_name.lower()
+    mime = "video/mp4" if lower.endswith(".mp4") else ("video/webm" if lower.endswith(".webm") else "image/png")
     return send_file(
         target,
         mimetype=mime,
@@ -384,8 +835,8 @@ def outputs(filename):
 
 if __name__ == "__main__":
     print(
-        f"[Startup] Generator={config.MODEL_PATH} (MOCK_MODEL={int(config.MOCK_MODEL)})",
+        f"[Startup] Image={config.MODEL_PATH} | Video={config.VIDEO_MODEL_PATH or config.VIDEO_MODEL_REPO} (MOCK_MODEL={int(config.MOCK_MODEL)})",
         flush=True,
     )
     model_loader.start_loading()
-    app.run(host=config.HOST, port=config.PORT, threaded=True, load_dotenv=False)
+    app.run(host=config.HOST, port=config.PORT, threaded=True, use_reloader=False, load_dotenv=False)

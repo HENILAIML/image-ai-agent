@@ -6,7 +6,7 @@ import threading
 import time
 
 import config
-from services.model_manager import model_manager
+from services.model_manager import get_memory_snapshot, model_manager, select_torch_dtype
 
 # Hugging Face downloads fail on some hosts (Kaggle) with the new Xet backend. Turn it off.
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
@@ -141,33 +141,47 @@ def _set(**kw):
 
 # ---------- helpers ----------
 
-def _resolve_dtype(torch, has_gpu):
-    name = str(getattr(config, "DTYPE", "bfloat16")).lower()
-    if name == "float16":
-        return torch.float16, "float16"
-    if name == "auto":
-        if has_gpu and torch.cuda.is_bf16_supported():
-            return torch.bfloat16, "bfloat16"
-        return torch.float16, "float16"
-    return torch.bfloat16, "bfloat16"
+def _resolve_dtype(torch, has_gpu, gpu_id: int = 0):
+    if not has_gpu:
+        return torch.float32, "float32"
+    return select_torch_dtype(gpu_id=gpu_id, dtype_pref=str(getattr(config, "DTYPE", "auto")))
 
 
 def _download_hf_repo(repo_id: str) -> str:
-    """Return cached Hugging Face snapshot if available, otherwise download it."""
+    """Return cached Hugging Face snapshot if available, otherwise download only needed pipeline files."""
     from huggingface_hub import snapshot_download
+
+    ok_disk, disk_msg, _ = model_manager.check_disk_before_download()
+    if not ok_disk:
+        raise RuntimeError(disk_msg)
 
     kwargs = {
         "repo_id": repo_id,
+        "allow_patterns": [
+            "model_index.json",
+            "*.json",
+            "scheduler/*",
+            "tokenizer/*",
+            "text_encoder/*",
+            "transformer/*.safetensors",
+            "transformer/*.json",
+            "vae/*.safetensors",
+            "vae/*.json",
+        ],
         "ignore_patterns": ["*.jpg", "*.png", "flux-2-klein*.safetensors"],
         "max_workers": 2,
     }
+    hf_token = (getattr(config, "HF_TOKEN", "") or "").strip()
+    if hf_token:
+        kwargs["token"] = hf_token
+
     try:
         cached = snapshot_download(**kwargs, local_files_only=True)
         _set(message="Using cached pipeline components...")
         return cached
     except Exception:
         pass
-    _set(message="Downloading pipeline components...")
+    _set(message="Downloading FLUX.2 Klein pipeline components...")
     return snapshot_download(**kwargs)
 
 
@@ -184,26 +198,28 @@ def _get_model_folder():
     return _download_hf_repo(path)
 
 
-def _place_on_device(pipe, torch):
-    """Pick the best way to run on this hardware. Returns (device, offload mode)."""
+def _place_on_device(pipe, torch, gpu_id: int = 0):
+    """Place FLUX.2 Klein strictly on its assigned GPU (cuda:0 on Kaggle 2x T4)."""
     if not torch.cuda.is_available():
         return "CPU (slow)", "none"
 
-    props = torch.cuda.get_device_properties(0)
+    idx = max(0, min(torch.cuda.device_count() - 1, int(gpu_id)))
+    props = torch.cuda.get_device_properties(idx)
     vram = props.total_memory / 1024**3
     _set(gpu_name=props.name, vram_gb=round(vram, 1))
 
     mode = str(getattr(config, "OFFLOAD", "auto")).lower()
     if mode == "auto":
+        # T4 (~14.5 GB) needs model CPU offload so FLUX 4B + Qwen text encoder + VAE never OOM
         mode = "none" if vram >= 40 else "model" if vram >= 12 else "sequential"
 
     if mode == "none":
-        pipe.to("cuda")
+        pipe.to(f"cuda:{idx}")
     elif mode == "sequential":
-        pipe.enable_sequential_cpu_offload()
+        pipe.enable_sequential_cpu_offload(gpu_id=idx)
     else:
-        pipe.enable_model_cpu_offload()
-    return "GPU", mode
+        pipe.enable_model_cpu_offload(gpu_id=idx)
+    return f"cuda:{idx}", mode
 
 
 # ---------- LoRA ----------
@@ -277,9 +293,15 @@ def load_model():
         _set(status="loading", error="", message="Checking system resources...")
     started = time.time()
     try:
+        img_gpu = model_manager.resolve_slot_for_kind("image")
+        vid_gpu = model_manager.resolve_slot_for_kind("video")
+        if img_gpu == vid_gpu and model_manager.get_active_pipeline("video") is not None:
+            model_manager.unload_active(reason="switch_to_image", gpu_id=img_gpu)
+
         if config.MOCK_MODEL:
             check_preflight()
-            _state["pipe"] = _create_mock_pipeline()
+            mock_pipe = _create_mock_pipeline()
+            _state["pipe"] = mock_pipe
             load_sec = round(time.time() - started, 2)
             _set(
                 status="ready",
@@ -291,22 +313,19 @@ def load_model():
             )
             model_manager.set_loaded_state(
                 "image",
-                _state["pipe"],
+                mock_pipe,
                 model_id="mock-flux",
                 device="CPU (Preview)",
                 dtype="mock",
                 offload="none",
                 load_seconds=load_sec,
+                gpu_id=img_gpu,
             )
             return
 
-        # Ensure any video model is unloaded before loading FLUX
-        if model_manager.get_active_pipeline("video") is not None:
-            model_manager.unload_active(reason="switch_to_image")
-
         ok, preflight_msg = check_preflight()
         if not ok:
-            model_manager.set_error(preflight_msg)
+            model_manager.set_error(preflight_msg, gpu_id=img_gpu)
             _set(
                 status="error",
                 message="Insufficient RAM",
@@ -321,8 +340,8 @@ def load_model():
         target = _get_model_folder()
 
         has_gpu = torch.cuda.is_available()
-        dtype, dtype_name = _resolve_dtype(torch, has_gpu)
-        _set(message="Loading the model into memory...", dtype=dtype_name)
+        dtype, dtype_name = _resolve_dtype(torch, has_gpu, gpu_id=img_gpu)
+        _set(message=f"Loading FLUX.2 Klein ({dtype_name}) on cuda:{img_gpu}...", dtype=dtype_name)
 
         if os.path.isfile(target) and target.lower().endswith(".safetensors"):
             base_folder = _download_hf_repo(config.BASE_MODEL_REPO)
@@ -341,7 +360,7 @@ def load_model():
         else:
             pipe = Flux2KleinPipeline.from_pretrained(target, dtype=dtype)
 
-        device, offload = _place_on_device(pipe, torch)
+        device, offload = _place_on_device(pipe, torch, gpu_id=img_gpu)
         _set(device=device, offload=offload)
 
         for fn in (pipe.vae.enable_tiling, pipe.vae.enable_slicing):
@@ -365,10 +384,11 @@ def load_model():
             dtype=str(_state.get("dtype") or ""),
             offload=str(_state.get("offload") or ""),
             load_seconds=load_sec,
+            gpu_id=img_gpu,
         )
     except MemoryError as e:
-        msg = "Your PC ran out of RAM memory while loading FLUX.2. Close apps or use MOCK_MODEL=1 / a GPU server."
-        model_manager.set_error(msg)
+        msg = "Your PC ran out of RAM memory while loading FLUX.2. Close apps or enable swap/offload."
+        model_manager.set_error(msg, gpu_id=model_manager.resolve_slot_for_kind("image"))
         _set(
             status="error",
             message="Out of RAM",
@@ -377,7 +397,7 @@ def load_model():
         )
     except Exception as e:
         msg = f"{type(e).__name__}: {e}"
-        model_manager.set_error(msg)
+        model_manager.set_error(msg, gpu_id=model_manager.resolve_slot_for_kind("image"))
         _set(status="error", message="Failed", error=msg)
 
 

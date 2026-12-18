@@ -12,8 +12,25 @@ _local_env = BASE_DIR / ".env"
 if _local_env.is_file():
     load_dotenv(_local_env, override=False)
 
+# Kaggle / cloud cache & output path detection (saves finite Kaggle container root disk)
+IS_KAGGLE = Path("/kaggle/working").is_dir()
+HF_TOKEN = (os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_HUB_TOKEN") or "").strip()
+
+HF_CACHE_DIR = Path(
+    os.environ.get("HF_HOME")
+    or os.environ.get("HF_CACHE_DIR")
+    or ("/kaggle/working/hf_cache" if IS_KAGGLE else (BASE_DIR / "hf_cache"))
+)
+if IS_KAGGLE or os.environ.get("HF_HOME"):
+    HF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("HF_HOME", str(HF_CACHE_DIR))
+    os.environ.setdefault("HUGGINGFACE_HUB_CACHE", str(HF_CACHE_DIR / "hub"))
+
 # Local models folder inside the project (drop downloaded models here)
-MODELS_DIR = Path(os.environ.get("MODELS_DIR", BASE_DIR / "models"))
+MODELS_DIR = Path(
+    os.environ.get("MODELS_DIR")
+    or ("/kaggle/working/models" if IS_KAGGLE else (BASE_DIR / "models"))
+)
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
 # Base HF repo used for shared pipeline components (VAE, text encoder, tokenizer, scheduler)
@@ -52,20 +69,34 @@ _is_base = "base" in MODEL_PATH.lower()
 STEPS = int(os.environ.get("STEPS", 40 if _is_base else 4))
 GUIDANCE = float(os.environ.get("GUIDANCE", 4.0 if _is_base else 1.0))
 
-# Maximum pixels per image. 1024*1024 is safe for a 15 GB T4. Raise it on a bigger GPU.
+# Maximum pixels & dimension/step limits per image. 1024*1024 is safe for 12GB-15GB GPUs.
 MAX_PIXELS = int(os.environ.get("MAX_PIXELS", 1024 * 1024))
+IMAGE_MAX_WIDTH = int(os.environ.get("IMAGE_MAX_WIDTH", "1344"))
+IMAGE_MAX_HEIGHT = int(os.environ.get("IMAGE_MAX_HEIGHT", "1344"))
+IMAGE_MAX_STEPS = int(os.environ.get("IMAGE_MAX_STEPS", "50"))
 DEFAULT_SIZE = (1024, 1024)   # used when the prompt gives no size hint
 
-# "bfloat16", "float16" or "auto". On a T4, if images come out black, try float16.
-DTYPE = os.environ.get("DTYPE", "bfloat16")
+# "bfloat16", "float16" or "auto".
+# Tesla T4 (SM 7.5 Turing) lacks hardware BF16 Tensor Cores (emulated/slow); "auto" selects float16 on T4.
+DTYPE = os.environ.get("DTYPE", "auto")
 
 # How to fit the model on the GPU: "auto" picks by GPU memory, or force "none", "model", "sequential"
 OFFLOAD = os.environ.get("OFFLOAD", "auto")
 
+# Dual-GPU pinout for Kaggle 2x T4: GPU 0 -> FLUX.2 Klein, GPU 1 -> LTX-Video 2B distilled.
+# Note: Keeping both GPUs visible (not overriding CUDA_VISIBLE_DEVICES to a single ID) lets one Flask
+# server assign cuda:0 and cuda:1 explicitly; for separate worker OS processes, set CUDA_VISIBLE_DEVICES before importing torch.
+IMAGE_GPU_ID = int(os.environ.get("IMAGE_GPU_ID", "0"))
+VIDEO_GPU_ID = int(os.environ.get("VIDEO_GPU_ID", "1"))
+MIN_FREE_DISK_GB = float(os.environ.get("MIN_FREE_DISK_GB", "10.0"))
+
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "5000"))
 
-OUTPUT_DIR = Path(os.environ.get("OUTPUT_DIR", BASE_DIR / "outputs"))
+OUTPUT_DIR = Path(
+    os.environ.get("OUTPUT_DIR")
+    or ("/kaggle/working/outputs" if IS_KAGGLE else (BASE_DIR / "outputs"))
+)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # App data, database & authentication settings
@@ -128,14 +159,30 @@ MIN_FREE_VRAM_IMAGE_GB = float(os.environ.get("MIN_FREE_VRAM_IMAGE_GB", "3.0"))
 MIN_FREE_VRAM_VIDEO_GB = float(os.environ.get("MIN_FREE_VRAM_VIDEO_GB", "4.0"))
 MAX_JOB_HISTORY = int(os.environ.get("MAX_JOB_HISTORY", "50"))
 
-# Video generation defaults (12 fps x 120 frames = 10.0 seconds max)
+# Real AI Video generation (Lightricks/LTX-Video 2B Distilled checkpoint ONLY via diffusers, or optional ComfyUI)
+VIDEO_BACKEND = (os.environ.get("VIDEO_BACKEND", "diffusers") or "diffusers").strip().lower()
+COMFYUI_URL = (os.environ.get("COMFYUI_URL", "") or "").strip()
+VIDEO_MODEL_REPO = (os.environ.get("VIDEO_MODEL_REPO", "Lightricks/LTX-Video") or "Lightricks/LTX-Video").strip()
+VIDEO_CHECKPOINT_FILE = (os.environ.get("VIDEO_CHECKPOINT_FILE", "ltxv-2b-0.9.8-distilled.safetensors") or "ltxv-2b-0.9.8-distilled.safetensors").strip()
+VIDEO_MODEL_PATH = (os.environ.get("VIDEO_MODEL_PATH", "") or "").strip()
+VIDEO_DTYPE = os.environ.get("VIDEO_DTYPE", "auto")
+VIDEO_OFFLOAD = os.environ.get("VIDEO_OFFLOAD", "auto")
+VIDEO_FP8_CAST = os.environ.get("VIDEO_FP8_CAST", "0").lower() in ("1", "true", "yes")
+VIDEO_WIDTH = int(os.environ.get("VIDEO_WIDTH", "512"))
+VIDEO_HEIGHT = int(os.environ.get("VIDEO_HEIGHT", "320"))
+MAX_VIDEO_WIDTH = int(os.environ.get("MAX_VIDEO_WIDTH", "768"))
+MAX_VIDEO_HEIGHT = int(os.environ.get("MAX_VIDEO_HEIGHT", "512"))
+VIDEO_FPS = int(os.environ.get("VIDEO_FPS", "24"))
+VIDEO_DEFAULT_DURATION = float(os.environ.get("VIDEO_DEFAULT_DURATION", "2.0"))
+MIN_VIDEO_FRAMES = 9
+DEFAULT_VIDEO_FRAMES = int(os.environ.get("DEFAULT_VIDEO_FRAMES", "49"))
+MAX_VIDEO_FRAMES = int(os.environ.get("MAX_VIDEO_FRAMES", "97"))
+VIDEO_STEPS = int(os.environ.get("VIDEO_STEPS", "8"))
+MAX_VIDEO_STEPS = int(os.environ.get("MAX_VIDEO_STEPS", "20"))
+VIDEO_GUIDANCE = float(os.environ.get("VIDEO_GUIDANCE", "1.0"))
 MAX_VIDEO_SECONDS = min(10.0, max(1.0, float(os.environ.get("MAX_VIDEO_SECONDS", "10.0"))))
 MIN_VIDEO_SECONDS = 1.0
-VIDEO_FPS = int(os.environ.get("VIDEO_FPS", "12"))
-VIDEO_FRAMES = min(
-    int(round(MAX_VIDEO_SECONDS * max(6, VIDEO_FPS))),
-    int(os.environ.get("VIDEO_FRAMES", "120")),
-)
+VIDEO_FRAMES = DEFAULT_VIDEO_FRAMES
 
 # HR support contact shown when a model is not working or users need help
 HR_SUPPORT_CONTACT = (os.environ.get("HR_SUPPORT_CONTACT") or "HR").strip() or "HR"

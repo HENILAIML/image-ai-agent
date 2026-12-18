@@ -1,4 +1,4 @@
-"""Single-worker FIFO GPU job queue with progress tracking, safe cancellation, and error cleanup."""
+"""Per-GPU FIFO job queue executing one job per GPU at a time with progress tracking and safe cancel."""
 from __future__ import annotations
 
 from collections import deque
@@ -9,11 +9,16 @@ import uuid
 from typing import Any, Callable
 
 import config
-from services.model_manager import MemoryCheckError, ModelLoadError, model_manager
+from services.model_manager import (
+    MemoryCheckError,
+    ModelLoadError,
+    model_manager,
+    resolve_target_gpu_id,
+)
 
 logger = logging.getLogger(__name__)
 
-VALID_JOB_TYPES = ("text-to-image", "text-to-video", "image-to-video")
+VALID_JOB_TYPES = ("text-to-image", "image-to-image", "text-to-video", "image-to-video")
 
 
 class JobCancelledError(Exception):
@@ -52,22 +57,33 @@ class JobContext:
 
 
 class JobQueue:
-    """Executes one heavy GPU job at a time in a background worker thread."""
+    """Executes one heavy job per GPU lane concurrently across separate GPUs (e.g., T4 GPU 0 + GPU 1)."""
 
     def __init__(self, manager=None) -> None:
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
         self._jobs: dict[str, dict[str, Any]] = {}
-        self._pending: deque[str] = deque()
-        self._worker_started = False
-        self._active_job_id: str | None = None
+        self._lanes: dict[str, deque[str]] = {}
+        self._workers: dict[str, bool] = {}
+        self._active_by_lane: dict[str, str | None] = {}
         self._manager = manager or model_manager
 
-    def _ensure_worker_locked(self) -> None:
-        if not self._worker_started:
-            t = threading.Thread(target=self._worker_loop, name="gpu-job-worker", daemon=True)
+    @staticmethod
+    def _lane_for_job_type(job_type: str, gpu_id: int | None = None) -> tuple[str, int]:
+        if gpu_id is not None:
+            idx = max(0, int(gpu_id))
+            return f"gpu:{idx}", idx
+        kind = "video" if "video" in (job_type or "") else "image"
+        idx = resolve_target_gpu_id(kind)
+        return f"gpu:{idx}", idx
+
+    def _ensure_worker_locked(self, lane: str) -> None:
+        if lane not in self._lanes:
+            self._lanes[lane] = deque()
+        if not self._workers.get(lane):
+            t = threading.Thread(target=self._worker_loop, args=(lane,), name=f"gpu-worker-{lane}", daemon=True)
             t.start()
-            self._worker_started = True
+            self._workers[lane] = True
 
     def _update_job_progress(
         self,
@@ -87,12 +103,13 @@ class JobQueue:
                 job["status_text"] = status_text
             job["cancellable"] = bool(cancellable)
 
-    def _worker_loop(self) -> None:
+    def _worker_loop(self, lane: str) -> None:
         while True:
             with self._cond:
-                while not self._pending:
+                pending = self._lanes.setdefault(lane, deque())
+                while not pending:
                     self._cond.wait()
-                job_id = self._pending.popleft()
+                job_id = pending.popleft()
                 job = self._jobs.get(job_id)
                 if job is None or job["status"] != "queued":
                     continue
@@ -101,14 +118,15 @@ class JobQueue:
                     job["status_text"] = "Cancelled before execution."
                     job["finished_at"] = int(time.time())
                     continue
-                self._active_job_id = job_id
+                self._active_by_lane[lane] = job_id
                 job["status"] = "loading_model"
                 job["progress"] = 5
-                job["status_text"] = "Loading model..."
+                job["status_text"] = f"Loading model on cuda:{job['gpu_id']}..."
                 job["cancellable"] = False
                 job["started_at"] = time.time()
                 runner = job["runner"]
                 cancel_event = job["cancel_event"]
+                target_gpu = job["gpu_id"]
 
             ctx = JobContext(self, job_id, cancel_event)
             try:
@@ -126,7 +144,7 @@ class JobQueue:
                     job["result"] = result
                     job["output_path"] = output_path
                     job["finished_at"] = int(time.time())
-                    self._active_job_id = None
+                    self._active_by_lane[lane] = None
             except JobCancelledError as exc:
                 with self._cond:
                     job["status"] = "cancelled"
@@ -134,22 +152,22 @@ class JobQueue:
                     job["cancellable"] = False
                     job["error"] = ""
                     job["finished_at"] = int(time.time())
-                    self._active_job_id = None
+                    self._active_by_lane[lane] = None
             except (MemoryCheckError, ModelLoadError) as exc:
-                logger.warning("[JobQueue] Job %s failed on model/memory: %s", job_id, exc)
+                logger.warning("[JobQueue %s] Job %s failed on model/memory: %s", lane, job_id, exc)
                 with self._cond:
                     job["status"] = "failed"
                     job["status_text"] = "Failed"
                     job["cancellable"] = False
                     job["error"] = str(exc)
                     job["finished_at"] = int(time.time())
-                    self._active_job_id = None
+                    self._active_by_lane[lane] = None
             except Exception as exc:
-                logger.exception("[JobQueue] Job %s failed", job_id)
+                logger.exception("[JobQueue %s] Job %s failed", lane, job_id)
                 err_text = f"{type(exc).__name__}: {exc}"
                 if "out of memory" in err_text.lower() or "OutOfMemoryError" in type(exc).__name__:
                     try:
-                        self._manager.unload_active(reason="job_oom_cleanup")
+                        self._manager.unload_active(reason="job_oom_cleanup", gpu_id=target_gpu)
                     except Exception:
                         pass
                 with self._cond:
@@ -158,7 +176,7 @@ class JobQueue:
                     job["cancellable"] = False
                     job["error"] = str(exc)
                     job["finished_at"] = int(time.time())
-                    self._active_job_id = None
+                    self._active_by_lane[lane] = None
 
     @staticmethod
     def _serialize_locked(job: dict[str, Any], queue_pos: int = 0) -> dict[str, Any]:
@@ -168,6 +186,7 @@ class JobQueue:
         return {
             "id": job["id"],
             "job_type": job["job_type"],
+            "gpu_id": job["gpu_id"],
             "status": job["status"],
             "progress": job["progress"],
             "status_text": job["status_text"],
@@ -190,12 +209,13 @@ class JobQueue:
         username: str,
         prompt: str,
         runner: Callable[[JobContext], Any],
+        gpu_id: int | None = None,
     ) -> dict[str, Any]:
-        """Add a GPU job to the FIFO queue and return its initial serialized payload."""
         jtype = (job_type or "").strip().lower()
         if jtype not in VALID_JOB_TYPES:
             raise ValueError(f"Unsupported job_type {job_type!r}.")
 
+        lane, resolved_gpu = self._lane_for_job_type(jtype, gpu_id=gpu_id)
         job_id = f"job_{int(time.time())}_{uuid.uuid4().hex[:8]}"
         display = (prompt or "").strip() or jtype
         if len(display) > 120:
@@ -204,6 +224,8 @@ class JobQueue:
         job = {
             "id": job_id,
             "job_type": jtype,
+            "lane": lane,
+            "gpu_id": resolved_gpu,
             "username": username,
             "user_key": (username or "default").strip().lower(),
             "display_prompt": display,
@@ -224,10 +246,10 @@ class JobQueue:
         }
 
         with self._cond:
-            self._ensure_worker_locked()
+            self._ensure_worker_locked(lane)
             self._jobs[job_id] = job
-            self._pending.append(job_id)
-            pos = len(self._pending)
+            self._lanes[lane].append(job_id)
+            pos = len(self._lanes[lane])
             self._cond.notify_all()
             return self._serialize_locked(job, queue_pos=pos)
 
@@ -240,7 +262,7 @@ class JobQueue:
                 return None
             pos = 0
             if job["status"] == "queued":
-                for idx, jid in enumerate(self._pending):
+                for idx, jid in enumerate(self._lanes.get(job["lane"], ())):
                     if jid == job_id:
                         pos = idx + 1
                         break
@@ -250,7 +272,10 @@ class JobQueue:
         user_key = (username or "").strip().lower()
         cap = max(1, int(limit or getattr(config, "MAX_JOB_HISTORY", 50)))
         with self._lock:
-            positions = {jid: idx + 1 for idx, jid in enumerate(self._pending)}
+            positions: dict[str, int] = {}
+            for dq in self._lanes.values():
+                for idx, jid in enumerate(dq):
+                    positions[jid] = idx + 1
             rows = [j for j in self._jobs.values() if j["user_key"] == user_key]
             rows.sort(key=lambda j: j["created_at"], reverse=True)
             return [self._serialize_locked(j, positions.get(j["id"], 0)) for j in rows[:cap]]
@@ -275,7 +300,7 @@ class JobQueue:
                 job["cancellable"] = False
                 job["finished_at"] = int(time.time())
                 try:
-                    self._pending.remove(job_id)
+                    self._lanes.get(job["lane"], deque()).remove(job_id)
                 except ValueError:
                     pass
             elif job.get("cancellable"):
@@ -297,7 +322,7 @@ class JobQueue:
                 return False
             job["cancel_event"].set()
             try:
-                self._pending.remove(job_id)
+                self._lanes.get(job["lane"], deque()).remove(job_id)
             except ValueError:
                 pass
             self._jobs.pop(job_id, None)
@@ -305,20 +330,23 @@ class JobQueue:
 
     def stats(self) -> dict[str, Any]:
         with self._lock:
+            queued_total = sum(len(dq) for dq in self._lanes.values())
+            active_lanes = {lane: jid for lane, jid in self._active_by_lane.items() if jid}
             return {
-                "queue_length": len(self._pending),
-                "active_job_id": self._active_job_id,
+                "queue_length": queued_total,
+                "active_job_id": next(iter(active_lanes.values()), None),
+                "active_by_lane": active_lanes,
                 "total_jobs": len(self._jobs),
             }
 
     def reset(self) -> None:
-        """Clear stored jobs and pending queue (intended for isolated unit tests)."""
         with self._cond:
             for job in self._jobs.values():
                 job["cancel_event"].set()
-            self._pending.clear()
+            for dq in self._lanes.values():
+                dq.clear()
             self._jobs.clear()
-            self._active_job_id = None
+            self._active_by_lane.clear()
 
 
 job_queue = JobQueue()

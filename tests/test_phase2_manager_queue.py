@@ -214,3 +214,38 @@ def test_unit_job_queue_running_cancel_honest_checkpoint():
             break
         time.sleep(0.05)
     assert queue.get_job(j["id"], "alice")["status"] == "cancelled"
+
+
+def test_unit_dual_gpu_slots_and_lanes_stay_separate(monkeypatch):
+    monkeypatch.setattr(config, "MOCK_MODEL", False)
+    mgr = ModelManager()
+    monkeypatch.setattr(
+        mm_mod,
+        "get_memory_snapshot",
+        lambda gpu_id=0: {
+            "ram_total_gb": 16.0,
+            "ram_avail_gb": 10.0,
+            "disk_free_gb": 40.0,
+            "cuda_available": True,
+            "cuda_count": 2,
+            "gpu_id": gpu_id,
+            "gpu_name": f"Fake Tesla T4 #{gpu_id}",
+            "compute_capability": "7.5",
+            "vram_total_gb": 14.5,
+            "vram_free_gb": 14.0,
+            "vram_allocated_mb": 0.0,
+            "vram_reserved_mb": 0.0,
+            "vram_peak_mb": 0.0,
+        },
+    )
+
+    flux_pipe = object()
+    ltx_pipe = object()
+    _, st_img = mgr.ensure_loaded("image", lambda: {"pipeline": flux_pipe, "model_id": "flux", "device": "cuda:0"})
+    _, st_vid = mgr.ensure_loaded("video", lambda: {"pipeline": ltx_pipe, "model_id": "ltx", "device": "cuda:1"})
+
+    assert st_img["gpu_id"] == 0
+    assert st_vid["gpu_id"] == 1
+    assert mgr.get_active_pipeline("image") is flux_pipe
+    assert mgr.get_active_pipeline("video") is ltx_pipe
+    mgr.unload_active("done")

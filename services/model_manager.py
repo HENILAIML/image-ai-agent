@@ -1,10 +1,12 @@
-"""Single-GPU-model manager with pre-load VRAM/RAM checks, safe unloading, and telemetry."""
+"""Multi-GPU / Single-GPU model manager with per-GPU locks, lazy loading, T4 dtype check, disk check, and safe cleanup."""
 from __future__ import annotations
 
 import ctypes
 import gc
 import logging
 import os
+from pathlib import Path
+import shutil
 import threading
 import time
 from typing import Any, Callable
@@ -19,7 +21,7 @@ class ModelManagerError(RuntimeError):
 
 
 class MemoryCheckError(ModelManagerError):
-    """Raised when free RAM or GPU VRAM is below the minimum required to load a model."""
+    """Raised when free disk, RAM, or GPU VRAM is below the minimum required to load a model."""
 
 
 class ModelLoadError(ModelManagerError):
@@ -60,85 +62,177 @@ def _get_ram_gb() -> tuple[float, float]:
     return 0.0, 0.0
 
 
-def get_memory_snapshot() -> dict[str, Any]:
-    """Capture current system RAM and CUDA VRAM metrics safely."""
+def get_disk_free_gb(path: Path | str | None = None) -> float:
+    """Return free disk space in GB for cache/output storage."""
+    target = Path(path or getattr(config, "HF_CACHE_DIR", config.OUTPUT_DIR))
+    while not target.exists() and target.parent != target:
+        target = target.parent
+    try:
+        usage = shutil.disk_usage(str(target))
+        return round(usage.free / 1024**3, 2)
+    except Exception:
+        return 0.0
+
+
+def get_cuda_device_count() -> int:
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return int(torch.cuda.device_count())
+    except Exception:
+        pass
+    return 0
+
+
+def resolve_target_gpu_id(kind: str, cuda_count: int | None = None) -> int:
+    """Assign GPU 0 to FLUX.2 Klein and GPU 1 to LTX-Video when >=2 GPUs are present; otherwise GPU 0."""
+    norm = (kind or "image").strip().lower()
+    count = get_cuda_device_count() if cuda_count is None else int(cuda_count)
+    if count <= 1:
+        return 0
+    if norm == "video":
+        vid_id = int(getattr(config, "VIDEO_GPU_ID", 1))
+        img_id = int(getattr(config, "IMAGE_GPU_ID", 0))
+        if vid_id == img_id:
+            vid_id = 1 if img_id != 1 else 0
+        return max(0, min(count - 1, vid_id))
+    img_id = int(getattr(config, "IMAGE_GPU_ID", 0))
+    return max(0, min(count - 1, img_id))
+
+
+def select_torch_dtype(gpu_id: int = 0, dtype_pref: str = "auto"):
+    """Select torch dtype safely for GPU hardware.
+
+    Tesla T4 (Turing SM 7.5) lacks hardware BF16 Tensor Cores (emulated slowly in software),
+    so 'auto' selects torch.float16 on SM < 8.0 GPUs and torch.bfloat16 on Ampere/Hopper (SM >= 8.0).
+    """
+    import torch
+
+    if not torch.cuda.is_available():
+        return torch.float32, "float32"
+
+    pref = str(dtype_pref or "auto").strip().lower()
+    if pref in ("fp16", "float16"):
+        return torch.float16, "float16"
+    if pref in ("bf16", "bfloat16"):
+        major, _ = torch.cuda.get_device_capability(gpu_id)
+        if major < 8:
+            logger.warning(
+                "[ModelManager] Requested bfloat16 on SM %d GPU cuda:%d (no fast BF16 Tensor Cores); "
+                "using float16 instead.",
+                major,
+                gpu_id,
+            )
+            return torch.float16, "float16"
+        return torch.bfloat16, "bfloat16"
+
+    major, _ = torch.cuda.get_device_capability(gpu_id)
+    if major >= 8 and hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported():
+        return torch.bfloat16, "bfloat16"
+    return torch.float16, "float16"
+
+
+def get_memory_snapshot(gpu_id: int = 0) -> dict[str, Any]:
+    """Capture system RAM, disk free, and per-GPU CUDA VRAM metrics safely."""
     ram_total_gb, ram_avail_gb = _get_ram_gb()
     snap: dict[str, Any] = {
         "ram_total_gb": ram_total_gb,
         "ram_avail_gb": ram_avail_gb,
+        "disk_free_gb": get_disk_free_gb(),
         "cuda_available": False,
+        "cuda_count": 0,
+        "gpu_id": int(gpu_id),
         "gpu_name": "",
+        "compute_capability": "",
         "vram_total_gb": 0.0,
         "vram_free_gb": 0.0,
         "vram_allocated_mb": 0.0,
         "vram_reserved_mb": 0.0,
+        "vram_peak_mb": 0.0,
     }
     try:
         import torch
 
         if torch.cuda.is_available():
+            count = int(torch.cuda.device_count())
+            idx = max(0, min(count - 1, int(gpu_id)))
             snap["cuda_available"] = True
-            props = torch.cuda.get_device_properties(0)
+            snap["cuda_count"] = count
+            snap["gpu_id"] = idx
+            props = torch.cuda.get_device_properties(idx)
             snap["gpu_name"] = getattr(props, "name", "")
+            snap["compute_capability"] = f"{props.major}.{props.minor}"
             snap["vram_total_gb"] = round(props.total_memory / 1024**3, 2)
             try:
-                free_bytes, total_bytes = torch.cuda.mem_get_info(0)
+                free_bytes, total_bytes = torch.cuda.mem_get_info(idx)
                 snap["vram_free_gb"] = round(free_bytes / 1024**3, 2)
                 if total_bytes:
                     snap["vram_total_gb"] = round(total_bytes / 1024**3, 2)
             except Exception:
-                allocated_gb = torch.cuda.memory_allocated(0) / 1024**3
+                allocated_gb = torch.cuda.memory_allocated(idx) / 1024**3
                 snap["vram_free_gb"] = round(max(0.0, snap["vram_total_gb"] - allocated_gb), 2)
-            snap["vram_allocated_mb"] = round(torch.cuda.memory_allocated(0) / 1024**2, 2)
-            snap["vram_reserved_mb"] = round(torch.cuda.memory_reserved(0) / 1024**2, 2)
+            snap["vram_allocated_mb"] = round(torch.cuda.memory_allocated(idx) / 1024**2, 2)
+            snap["vram_reserved_mb"] = round(torch.cuda.memory_reserved(idx) / 1024**2, 2)
+            snap["vram_peak_mb"] = round(torch.cuda.max_memory_allocated(idx) / 1024**2, 2)
     except Exception:
         pass
     return snap
 
 
-def _release_gpu_and_cpu_memory() -> None:
-    """Force Python GC and release cached CUDA allocations."""
+def _release_gpu_and_cpu_memory(gpu_id: int | None = None) -> None:
+    """Force Python GC and release cached CUDA allocations cleanly."""
     gc.collect()
     try:
         import torch
 
         if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-            if hasattr(torch.cuda, "ipc_collect"):
-                torch.cuda.ipc_collect()
+            if gpu_id is not None and 0 <= int(gpu_id) < torch.cuda.device_count():
+                with torch.cuda.device(int(gpu_id)):
+                    torch.cuda.empty_cache()
+                    if hasattr(torch.cuda, "ipc_collect"):
+                        torch.cuda.ipc_collect()
+            else:
+                torch.cuda.empty_cache()
+                if hasattr(torch.cuda, "ipc_collect"):
+                    torch.cuda.ipc_collect()
     except Exception:
         pass
 
 
+class _GpuSlot:
+    """State container holding at most one loaded model pipeline on a single GPU slot."""
+
+    def __init__(self, gpu_id: int) -> None:
+        self.gpu_id = gpu_id
+        self.lock = threading.RLock()
+        self.active_kind: str | None = None
+        self.pipeline: Any = None
+        self.model_id: str = ""
+        self.status: str = "idle"
+        self.error: str = ""
+        self.device: str = ""
+        self.dtype: str = ""
+        self.offload: str = ""
+        self.load_seconds: float = 0.0
+        self.last_vram_log: dict[str, Any] = {}
+
+
 class ModelManager:
-    """Manages lazy loading and exclusive GPU residency for one heavy model at a time."""
+    """Manages lazy loading, per-GPU locks, and at-most-one-model-per-GPU residency."""
 
     def __init__(self) -> None:
-        self._lock = threading.RLock()
+        self._meta_lock = threading.RLock()
+        self._slots: dict[int, _GpuSlot] = {}
         self._loaders: dict[str, Callable[[], Any]] = {}
         self._unload_hooks: list[Callable[[], None]] = []
-        self._active_kind: str | None = None
-        self._pipeline: Any = None
-        self._model_id: str = ""
-        self._status: str = "idle"
-        self._error: str = ""
-        self._device: str = ""
-        self._dtype: str = ""
-        self._offload: str = ""
-        self._load_seconds: float = 0.0
-        self._last_vram_log: dict[str, Any] = {}
 
-    def register_loader(self, kind: str, loader_fn: Callable[[], Any]) -> None:
-        """Register a default loader callable for a model kind ('image' or 'video')."""
-        norm = self._normalize_kind(kind)
-        with self._lock:
-            self._loaders[norm] = loader_fn
-
-    def register_unload_hook(self, hook: Callable[[], None]) -> None:
-        """Register a lightweight callback invoked whenever the active model is unloaded."""
-        with self._lock:
-            if hook not in self._unload_hooks:
-                self._unload_hooks.append(hook)
+    def _get_slot(self, gpu_id: int = 0) -> _GpuSlot:
+        with self._meta_lock:
+            idx = max(0, int(gpu_id))
+            if idx not in self._slots:
+                self._slots[idx] = _GpuSlot(idx)
+            return self._slots[idx]
 
     @staticmethod
     def _normalize_kind(kind: str) -> str:
@@ -147,16 +241,34 @@ class ModelManager:
             raise ValueError(f"Unsupported model kind: {kind!r}. Expected 'image' or 'video'.")
         return norm
 
+    def register_loader(self, kind: str, loader_fn: Callable[[], Any]) -> None:
+        norm = self._normalize_kind(kind)
+        with self._meta_lock:
+            self._loaders[norm] = loader_fn
+
+    def register_unload_hook(self, hook: Callable[[], None]) -> None:
+        with self._meta_lock:
+            if hook not in self._unload_hooks:
+                self._unload_hooks.append(hook)
+
+    def resolve_slot_for_kind(self, kind: str, gpu_id: int | None = None) -> int:
+        if gpu_id is not None:
+            return max(0, int(gpu_id))
+        snap = get_memory_snapshot(0)
+        cuda_count = int(snap.get("cuda_count") or (1 if snap.get("cuda_available") else 0))
+        return resolve_target_gpu_id(kind, cuda_count=cuda_count)
+
     def check_memory_requirements(
         self,
         kind: str,
         min_ram_gb: float | None = None,
         min_vram_gb: float | None = None,
         snapshot: dict[str, Any] | None = None,
+        gpu_id: int | None = None,
     ) -> tuple[bool, str, dict[str, Any]]:
-        """Check whether free RAM and GPU VRAM meet minimums before loading a model."""
         norm = self._normalize_kind(kind)
-        snap = snapshot if snapshot is not None else get_memory_snapshot()
+        resolved_gpu = self.resolve_slot_for_kind(norm, gpu_id=gpu_id)
+        snap = snapshot if snapshot is not None else get_memory_snapshot(resolved_gpu)
 
         if config.MOCK_MODEL:
             return True, "", snap
@@ -191,62 +303,92 @@ class ModelManager:
             avail_vram = snap.get("vram_free_gb", 0.0)
             if avail_vram < req_vram:
                 msg = (
-                    f"Insufficient free GPU VRAM for {norm} model: need {req_vram:.1f} GB free, "
+                    f"Insufficient free GPU VRAM for {norm} model on cuda:{resolved_gpu}: need {req_vram:.1f} GB free, "
                     f"only {avail_vram:.2f} GB available on {snap.get('gpu_name') or 'GPU'}."
                 )
                 return False, msg, snap
 
         return True, "", snap
 
-    def unload_active(self, reason: str = "") -> dict[str, Any]:
-        """Unload any active model, run GC, clear CUDA cache, and log before/after memory."""
-        with self._lock:
-            before = get_memory_snapshot()
-            prev_kind = self._active_kind
-            prev_model = self._model_id
+    def check_disk_before_download(self, required_gb: float | None = None, path: Path | None = None) -> tuple[bool, str, float]:
+        min_gb = float(getattr(config, "MIN_FREE_DISK_GB", 10.0) if required_gb is None else required_gb)
+        free_gb = get_disk_free_gb(path)
+        if config.MOCK_MODEL or free_gb <= 0:
+            return True, "", free_gb
+        if free_gb < min_gb:
+            return (
+                False,
+                f"Insufficient free disk space ({free_gb:.2f} GB free, need >= {min_gb:.1f} GB) for model weights.",
+                free_gb,
+            )
+        return True, "", free_gb
 
-            pipe = self._pipeline
-            self._pipeline = None
+    def _unload_slot(self, slot: _GpuSlot, reason: str = "") -> dict[str, Any]:
+        with slot.lock:
+            before = get_memory_snapshot(slot.gpu_id)
+            prev_kind = slot.active_kind
+            prev_model = slot.model_id
+
+            pipe = slot.pipeline
+            slot.pipeline = None
             del pipe
 
-            for hook in list(self._unload_hooks):
-                try:
-                    hook()
-                except Exception:
-                    pass
+            if prev_kind == "image":
+                with self._meta_lock:
+                    hooks = list(self._unload_hooks)
+                for hook in hooks:
+                    try:
+                        hook()
+                    except Exception:
+                        pass
 
-            self._active_kind = None
-            self._model_id = ""
-            self._status = "idle"
-            self._device = ""
-            self._dtype = ""
-            self._offload = ""
-            self._load_seconds = 0.0
+            slot.active_kind = None
+            slot.model_id = ""
+            slot.device = ""
+            slot.dtype = ""
+            slot.offload = ""
+            slot.status = "idle"
+            slot.error = ""
+            slot.load_seconds = 0.0
 
-            _release_gpu_and_cpu_memory()
-            after = get_memory_snapshot()
-
-            log_entry = {
+            _release_gpu_and_cpu_memory(slot.gpu_id)
+            after = get_memory_snapshot(slot.gpu_id)
+            entry = {
                 "event": "unload",
-                "reason": reason or "manual",
+                "gpu_id": slot.gpu_id,
                 "previous_kind": prev_kind,
                 "previous_model": prev_model,
+                "reason": reason or "manual",
                 "before": before,
                 "after": after,
                 "timestamp": int(time.time()),
             }
-            self._last_vram_log = log_entry
+            slot.last_vram_log = entry
             logger.info(
-                "[ModelManager] Unloaded %s (%s) reason=%s | VRAM alloc %.1fMB -> %.1fMB | RAM avail %.2fGB -> %.2fGB",
+                "[ModelManager cuda:%d] Unloaded %s (%s) reason=%s | VRAM alloc %.1fMB -> %.1fMB",
+                slot.gpu_id,
                 prev_kind or "none",
                 prev_model or "-",
-                log_entry["reason"],
+                entry["reason"],
                 before["vram_allocated_mb"],
                 after["vram_allocated_mb"],
-                before["ram_avail_gb"],
-                after["ram_avail_gb"],
             )
-            return log_entry
+            return entry
+
+    def unload_active(self, reason: str = "", gpu_id: int | None = None, kind: str | None = None) -> dict[str, Any]:
+        """Unload matching slot(s), run GC, and flush CUDA cache."""
+        with self._meta_lock:
+            slots = list(self._slots.values())
+        last_entry: dict[str, Any] = {}
+        for slot in slots:
+            if gpu_id is not None and slot.gpu_id != int(gpu_id):
+                continue
+            if kind is not None and slot.active_kind != self._normalize_kind(kind):
+                continue
+            last_entry = self._unload_slot(slot, reason=reason)
+        if not last_entry:
+            _release_gpu_and_cpu_memory(gpu_id)
+        return last_entry
 
     def ensure_loaded(
         self,
@@ -254,98 +396,106 @@ class ModelManager:
         loader_fn: Callable[[], Any] | None = None,
         min_ram_gb: float | None = None,
         min_vram_gb: float | None = None,
+        gpu_id: int | None = None,
     ) -> tuple[Any, dict[str, Any]]:
-        """Return loaded pipeline for `kind`, unloading any other model and verifying memory first."""
+        """Lazily load model onto its assigned GPU, keeping at most one heavy model on that GPU."""
         norm = self._normalize_kind(kind)
-        with self._lock:
-            if self._active_kind == norm and self._pipeline is not None and self._status == "ready":
-                return self._pipeline, self.get_status()
+        target_gpu = self.resolve_slot_for_kind(norm, gpu_id=gpu_id)
+        slot = self._get_slot(target_gpu)
+
+        with slot.lock:
+            if slot.active_kind == norm and slot.pipeline is not None and slot.status == "ready":
+                return slot.pipeline, self.get_status(kind=norm)
 
             resolved_loader = loader_fn or self._loaders.get(norm)
             if resolved_loader is None:
                 raise ModelLoadError(f"No model loader registered for '{norm}'.")
 
-            if self._pipeline is not None or (self._active_kind is not None and self._active_kind != norm):
-                self.unload_active(reason=f"switch_to_{norm}")
+            if slot.pipeline is not None or (slot.active_kind is not None and slot.active_kind != norm):
+                self._unload_slot(slot, reason=f"switch_to_{norm}")
 
             ok, mem_msg, snap_before = self.check_memory_requirements(
                 norm,
                 min_ram_gb=min_ram_gb,
                 min_vram_gb=min_vram_gb,
+                gpu_id=target_gpu,
             )
             if not ok:
-                self._status = "error"
-                self._error = mem_msg
+                slot.status = "error"
+                slot.error = mem_msg
                 raise MemoryCheckError(mem_msg)
 
-            self._status = "loading"
-            self._error = ""
+            slot.status = "loading"
+            slot.error = ""
             started = time.time()
             try:
                 loaded = resolved_loader()
                 if isinstance(loaded, dict):
                     pipe = loaded.get("pipeline")
                     model_id = str(loaded.get("model_id") or "")
-                    device = str(loaded.get("device") or "")
+                    device = str(loaded.get("device") or f"cuda:{target_gpu}")
                     dtype = str(loaded.get("dtype") or "")
                     offload = str(loaded.get("offload") or "")
                 else:
                     pipe = loaded
                     model_id = getattr(loaded, "name_or_path", "") or norm
-                    device = ""
+                    device = f"cuda:{target_gpu}"
                     dtype = ""
                     offload = ""
 
                 if pipe is None:
                     raise ModelLoadError(f"Loader for '{norm}' returned no pipeline.")
 
-                self._pipeline = pipe
-                self._active_kind = norm
-                self._model_id = model_id
-                self._device = device
-                self._dtype = dtype
-                self._offload = offload
-                self._status = "ready"
-                self._error = ""
-                self._load_seconds = round(time.time() - started, 2)
+                slot.pipeline = pipe
+                slot.active_kind = norm
+                slot.model_id = model_id
+                slot.device = device
+                slot.dtype = dtype
+                slot.offload = offload
+                slot.status = "ready"
+                slot.error = ""
+                slot.load_seconds = round(time.time() - started, 2)
 
-                snap_after = get_memory_snapshot()
-                self._last_vram_log = {
+                snap_after = get_memory_snapshot(target_gpu)
+                slot.last_vram_log = {
                     "event": "load",
+                    "gpu_id": target_gpu,
                     "kind": norm,
                     "model_id": model_id,
                     "before": snap_before,
                     "after": snap_after,
-                    "load_seconds": self._load_seconds,
+                    "load_seconds": slot.load_seconds,
                     "timestamp": int(time.time()),
                 }
                 logger.info(
-                    "[ModelManager] Loaded %s (%s) in %.2fs | VRAM alloc %.1fMB -> %.1fMB | VRAM free %.2fGB",
+                    "[ModelManager cuda:%d] Loaded %s (%s, %s, offload=%s) in %.2fs | VRAM alloc %.1fMB -> %.1fMB",
+                    target_gpu,
                     norm,
                     model_id,
-                    self._load_seconds,
+                    dtype or "default",
+                    offload or "none",
+                    slot.load_seconds,
                     snap_before["vram_allocated_mb"],
                     snap_after["vram_allocated_mb"],
-                    snap_after["vram_free_gb"],
                 )
-                return self._pipeline, self.get_status()
+                return slot.pipeline, self.get_status(kind=norm)
             except MemoryCheckError:
                 raise
             except MemoryError as exc:
-                self.unload_active(reason="cpu_memory_error")
+                self._unload_slot(slot, reason="cpu_memory_error")
                 msg = f"Out of system RAM while loading {norm} model: {exc}"
-                self._status = "error"
-                self._error = msg
+                slot.status = "error"
+                slot.error = msg
                 raise ModelLoadError(msg) from exc
             except Exception as exc:
-                self.unload_active(reason="load_error")
+                self._unload_slot(slot, reason="load_error")
                 err_name = type(exc).__name__
                 if "OutOfMemoryError" in err_name or "out of memory" in str(exc).lower():
-                    msg = f"GPU out of memory while loading {norm} model: {exc}"
+                    msg = f"GPU cuda:{target_gpu} out of memory while loading {norm} model: {exc}"
                 else:
                     msg = f"Failed to load {norm} model ({err_name}): {exc}"
-                self._status = "error"
-                self._error = msg
+                slot.status = "error"
+                slot.error = msg
                 raise ModelLoadError(msg) from exc
 
     def set_loaded_state(
@@ -357,50 +507,93 @@ class ModelManager:
         dtype: str = "",
         offload: str = "",
         load_seconds: float = 0.0,
+        gpu_id: int | None = None,
     ) -> None:
-        """Record an already-loaded pipeline (e.g. from legacy model_loader.load_model)."""
         norm = self._normalize_kind(kind)
-        with self._lock:
-            if self._active_kind is not None and self._active_kind != norm:
-                self.unload_active(reason=f"switch_to_{norm}")
-            self._active_kind = norm
-            self._pipeline = pipeline
-            self._model_id = model_id
-            self._device = device
-            self._dtype = dtype
-            self._offload = offload
-            self._load_seconds = load_seconds
-            self._status = "ready" if pipeline is not None else "idle"
-            self._error = ""
+        target_gpu = self.resolve_slot_for_kind(norm, gpu_id=gpu_id)
+        slot = self._get_slot(target_gpu)
+        with slot.lock:
+            if slot.active_kind is not None and slot.active_kind != norm:
+                self._unload_slot(slot, reason=f"switch_to_{norm}")
+            slot.active_kind = norm
+            slot.pipeline = pipeline
+            slot.model_id = model_id
+            slot.device = device or f"cuda:{target_gpu}"
+            slot.dtype = dtype
+            slot.offload = offload
+            slot.load_seconds = load_seconds
+            slot.status = "ready" if pipeline is not None else "idle"
+            slot.error = ""
 
-    def set_error(self, message: str) -> None:
-        """Record a load/preflight error and clear any partial pipeline safely."""
-        with self._lock:
-            if self._pipeline is not None or self._active_kind is not None:
-                self.unload_active(reason="error_cleanup")
-            self._status = "error"
-            self._error = str(message)
+    def set_error(self, message: str, gpu_id: int = 0) -> None:
+        slot = self._get_slot(gpu_id)
+        with slot.lock:
+            if slot.pipeline is not None or slot.active_kind is not None:
+                self._unload_slot(slot, reason="error_cleanup")
+            slot.status = "error"
+            slot.error = str(message)
 
     def get_active_pipeline(self, kind: str | None = None) -> Any:
-        with self._lock:
-            if kind is not None and self._active_kind != self._normalize_kind(kind):
-                return None
-            return self._pipeline
+        with self._meta_lock:
+            slots = list(self._slots.values())
+        if kind is not None:
+            norm = self._normalize_kind(kind)
+            for slot in slots:
+                if slot.active_kind == norm and slot.pipeline is not None:
+                    return slot.pipeline
+            return None
+        for slot in slots:
+            if slot.pipeline is not None:
+                return slot.pipeline
+        return None
 
-    def get_status(self) -> dict[str, Any]:
-        with self._lock:
-            return {
-                "active_kind": self._active_kind,
-                "model_id": self._model_id,
-                "status": self._status,
-                "error": self._error,
-                "device": self._device,
-                "dtype": self._dtype,
-                "offload": self._offload,
-                "load_seconds": self._load_seconds,
-                "memory": get_memory_snapshot(),
-                "last_vram_log": self._last_vram_log,
-            }
+    def get_status(self, kind: str | None = None) -> dict[str, Any]:
+        with self._meta_lock:
+            slots = sorted(self._slots.values(), key=lambda s: s.gpu_id)
+
+        picked: _GpuSlot | None = None
+        if kind is not None:
+            norm = self._normalize_kind(kind)
+            for s in slots:
+                if s.active_kind == norm:
+                    picked = s
+                    break
+        if picked is None:
+            for s in slots:
+                if s.pipeline is not None or s.status == "error":
+                    picked = s
+                    break
+        if picked is None and slots:
+            picked = slots[0]
+
+        gpus = []
+        for s in slots:
+            mem = get_memory_snapshot(s.gpu_id)
+            gpus.append({
+                "gpu_id": s.gpu_id,
+                "active_kind": s.active_kind,
+                "model_id": s.model_id,
+                "status": s.status,
+                "dtype": s.dtype,
+                "offload": s.offload,
+                "memory": mem,
+            })
+
+        snap = get_memory_snapshot(picked.gpu_id if picked else 0)
+        return {
+            "active_kind": picked.active_kind if picked else None,
+            "gpu_id": picked.gpu_id if picked else 0,
+            "model_id": picked.model_id if picked else "",
+            "status": picked.status if picked else "idle",
+            "error": picked.error if picked else "",
+            "device": picked.device if picked else "",
+            "dtype": picked.dtype if picked else "",
+            "offload": picked.offload if picked else "",
+            "load_seconds": picked.load_seconds if picked else 0.0,
+            "memory": snap,
+            "last_vram_log": picked.last_vram_log if picked else {},
+            "gpus": gpus,
+        }
 
 
 model_manager = ModelManager()

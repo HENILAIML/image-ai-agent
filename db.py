@@ -41,14 +41,21 @@ class ImageRecord(Base):
     __tablename__ = "images"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    image_id: Mapped[str] = mapped_column(String(64), default="", index=True, nullable=False)
     filename: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
     user_key: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
     user_prompt: Mapped[str] = mapped_column(Text, default="", nullable=False)
     image_prompt: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    negative_prompt: Mapped[str] = mapped_column(Text, default="", nullable=False)
     mode: Mapped[str] = mapped_column(String(32), default="text", nullable=False)
     media_type: Mapped[str] = mapped_column(String(16), default="photo", nullable=False)
+    source_image_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     duration_sec: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    num_frames: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    fps: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    steps: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    guidance: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     width: Mapped[int] = mapped_column(Integer, nullable=False)
     height: Mapped[int] = mapped_column(Integer, nullable=False)
     seed: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -102,8 +109,15 @@ def _ensure_sql_columns(engine) -> None:
     migrations = {
         "users": [("role", "VARCHAR(24) NOT NULL DEFAULT 'user'")],
         "images": [
+            ("image_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+            ("negative_prompt", "TEXT NOT NULL DEFAULT ''"),
             ("media_type", "VARCHAR(16) NOT NULL DEFAULT 'photo'"),
+            ("source_image_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
             ("duration_sec", "FLOAT NOT NULL DEFAULT 0.0"),
+            ("num_frames", "INTEGER NOT NULL DEFAULT 0"),
+            ("fps", "INTEGER NOT NULL DEFAULT 0"),
+            ("steps", "INTEGER NOT NULL DEFAULT 0"),
+            ("guidance", "FLOAT NOT NULL DEFAULT 0.0"),
         ],
         "prompt_history": [("media_type", "VARCHAR(16) NOT NULL DEFAULT 'photo'")],
     }
@@ -394,18 +408,32 @@ def save_image_and_prompt(record: dict, prompt_limit: int) -> None:
     user_key = record["user_key"]
     media_type = record.get("media_type", "photo")
     duration_sec = float(record.get("duration_sec", 0.0))
+    image_id = str(record.get("id") or record.get("image_id") or "")
+    source_image_id = str(record.get("source_image_id") or "")
+    negative_prompt = str(record.get("negative_prompt") or "")
+    num_frames = int(record.get("num_frames", 0) or 0)
+    fps = int(record.get("fps", 0) or 0)
+    steps = int(record.get("steps", 0) or 0)
+    guidance = float(record.get("guidance", 0.0) or 0.0)
 
     if backend_name() == "mongodb":
         mdb = _get_mongo_db()
         mdb.images.insert_one({
+            "image_id": image_id,
             "filename": record["file"],
             "user_key": user_key,
             "prompt": record["prompt"],
-            "user_prompt": record["user_prompt"],
-            "image_prompt": record["image_prompt"],
-            "mode": record["mode"],
+            "user_prompt": record.get("user_prompt", ""),
+            "image_prompt": record.get("image_prompt", ""),
+            "negative_prompt": negative_prompt,
+            "mode": record.get("mode", "text"),
             "media_type": media_type,
+            "source_image_id": source_image_id,
             "duration_sec": duration_sec,
+            "num_frames": num_frames,
+            "fps": fps,
+            "steps": steps,
+            "guidance": guidance,
             "width": record["width"],
             "height": record["height"],
             "seed": record["seed"],
@@ -430,14 +458,21 @@ def save_image_and_prompt(record: dict, prompt_limit: int) -> None:
 
     with session_scope() as s:
         s.add(ImageRecord(
+            image_id=image_id,
             filename=record["file"],
             user_key=user_key,
             prompt=record["prompt"],
-            user_prompt=record["user_prompt"],
-            image_prompt=record["image_prompt"],
-            mode=record["mode"],
+            user_prompt=record.get("user_prompt", ""),
+            image_prompt=record.get("image_prompt", ""),
+            negative_prompt=negative_prompt,
+            mode=record.get("mode", "text"),
             media_type=media_type,
+            source_image_id=source_image_id,
             duration_sec=duration_sec,
+            num_frames=num_frames,
+            fps=fps,
+            steps=steps,
+            guidance=guidance,
             width=record["width"],
             height=record["height"],
             seed=record["seed"],
@@ -465,6 +500,61 @@ def save_image_and_prompt(record: dict, prompt_limit: int) -> None:
             )
 
 
+def _row_to_media_dict(r, is_mongo: bool = False) -> dict:
+    if is_mongo:
+        fname = r["filename"]
+        mtype = r.get("media_type", "video" if str(fname).lower().endswith((".mp4", ".webm")) else "photo")
+        rec_id = r.get("image_id") or fname
+        return {
+            "id": rec_id,
+            "image_id": rec_id,
+            "filename": fname,
+            "prompt": r["prompt"],
+            "user_prompt": r.get("user_prompt", ""),
+            "image_prompt": r.get("image_prompt", ""),
+            "negative_prompt": r.get("negative_prompt", ""),
+            "mode": r.get("mode", "text"),
+            "media_type": mtype,
+            "source_image_id": r.get("source_image_id", ""),
+            "duration_sec": float(r.get("duration_sec", 0.0)),
+            "num_frames": int(r.get("num_frames", 0) or 0),
+            "fps": int(r.get("fps", 0) or 0),
+            "steps": int(r.get("steps", 0) or 0),
+            "guidance": float(r.get("guidance", 0.0) or 0.0),
+            "width": r["width"],
+            "height": r["height"],
+            "seed": r["seed"],
+            "created_at": r["created_at"],
+            "user_key": r["user_key"],
+        }
+
+    fname = r.filename
+    mtype = getattr(r, "media_type", "photo") or ("video" if str(fname).lower().endswith((".mp4", ".webm")) else "photo")
+    rec_id = getattr(r, "image_id", "") or fname
+    return {
+        "id": rec_id,
+        "image_id": rec_id,
+        "filename": fname,
+        "prompt": r.prompt,
+        "user_prompt": r.user_prompt,
+        "image_prompt": r.image_prompt,
+        "negative_prompt": getattr(r, "negative_prompt", "") or "",
+        "mode": r.mode,
+        "media_type": mtype,
+        "source_image_id": getattr(r, "source_image_id", "") or "",
+        "duration_sec": float(getattr(r, "duration_sec", 0.0) or 0.0),
+        "num_frames": int(getattr(r, "num_frames", 0) or 0),
+        "fps": int(getattr(r, "fps", 0) or 0),
+        "steps": int(getattr(r, "steps", 0) or 0),
+        "guidance": float(getattr(r, "guidance", 0.0) or 0.0),
+        "width": r.width,
+        "height": r.height,
+        "seed": r.seed,
+        "created_at": r.created_at,
+        "user_key": r.user_key,
+    }
+
+
 def list_images(user_key: str | None = None, limit: int = 100) -> list[dict]:
     if backend_name() == "mongodb":
         query = {"user_key": user_key} if user_key is not None else {}
@@ -473,20 +563,7 @@ def list_images(user_key: str | None = None, limit: int = 100) -> list[dict]:
             .sort([("created_at", -1), ("_id", -1)])
             .limit(limit)
         )
-        return [{
-            "filename": d["filename"],
-            "prompt": d["prompt"],
-            "user_prompt": d.get("user_prompt", ""),
-            "image_prompt": d.get("image_prompt", ""),
-            "mode": d.get("mode", "text"),
-            "media_type": d.get("media_type", "video" if str(d["filename"]).endswith(".webm") else "photo"),
-            "duration_sec": float(d.get("duration_sec", 0.0)),
-            "width": d["width"],
-            "height": d["height"],
-            "seed": d["seed"],
-            "created_at": d["created_at"],
-            "user_key": d["user_key"],
-        } for d in docs]
+        return [_row_to_media_dict(d, is_mongo=True) for d in docs]
 
     stmt = select(ImageRecord).order_by(ImageRecord.created_at.desc(), ImageRecord.id.desc()).limit(limit)
     if user_key is not None:
@@ -498,20 +575,34 @@ def list_images(user_key: str | None = None, limit: int = 100) -> list[dict]:
         )
     with session_scope() as s:
         rows = s.execute(stmt).scalars().all()
-    return [{
-        "filename": r.filename,
-        "prompt": r.prompt,
-        "user_prompt": r.user_prompt,
-        "image_prompt": r.image_prompt,
-        "mode": r.mode,
-        "media_type": getattr(r, "media_type", "photo") or "photo",
-        "duration_sec": float(getattr(r, "duration_sec", 0.0) or 0.0),
-        "width": r.width,
-        "height": r.height,
-        "seed": r.seed,
-        "created_at": r.created_at,
-        "user_key": r.user_key,
-    } for r in rows]
+    return [_row_to_media_dict(r, is_mongo=False) for r in rows]
+
+
+def get_image_by_id(image_id: str, user_key: str) -> dict | None:
+    """Look up an image/media record by its image_id (or fallback filename) for user_key."""
+    key = (image_id or "").strip()
+    if not key:
+        return None
+    if backend_name() == "mongodb":
+        mdb = _get_mongo_db()
+        doc = mdb.images.find_one({"image_id": key, "user_key": user_key})
+        if doc is None:
+            doc = mdb.images.find_one({"filename": key, "user_key": user_key})
+        return _row_to_media_dict(doc, is_mongo=True) if doc else None
+
+    with session_scope() as s:
+        row = s.execute(
+            select(ImageRecord)
+            .where(ImageRecord.image_id == key)
+            .where(ImageRecord.user_key == user_key)
+        ).scalar_one_or_none()
+        if row is None:
+            row = s.execute(
+                select(ImageRecord)
+                .where(ImageRecord.filename == key)
+                .where(ImageRecord.user_key == user_key)
+            ).scalar_one_or_none()
+    return _row_to_media_dict(row, is_mongo=False) if row else None
 
 
 def list_prompts(user_key: str, limit: int = 20) -> list[dict]:

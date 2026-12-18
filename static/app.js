@@ -15,10 +15,10 @@
     jobPollTimer: null,
     jobs: [],
     completedJobIds: new Set(),
-    mediaType: "photo",      // "photo" | "video" (defaults to photo)
-    videoDuration: "auto",   // "auto" | "3" | "5" | "8" | "10" (max 10s)
+    mediaType: "photo",      // "photo" | "video" | "i2v"
+    videoFrames: 49,         // valid LTX-Video 8n+1 frame count
     hrNotice: "If any model is not working or you face a problem, please reach out to HR.",
-    sharpVideoPrompt: "Cinematic 10-second smooth tracking shot of glowing neon reflections on rain-slicked city streets at night, crisp textures, dynamic lighting, 16:9",
+    sharpVideoPrompt: "Cinematic smooth tracking shot of glowing neon reflections on rain-slicked city streets at night, crisp textures, dynamic lighting",
     autoVideoPromptApplied: false,
     selectedFaqId: null,
     galleryFilter: "all",    // "all" | "photo" | "video"
@@ -27,6 +27,9 @@
     prompts: [],
     referenceFile: null,
     referencePreviewUrl: "",
+    sourceImageId: "",
+    sourceImageUrl: "",
+    sourceImageDesc: "",
     sidebarCollapsed: false,
     modalItem: null,
     modalDeleteConfirm: false
@@ -94,11 +97,26 @@
     attachBtn: document.getElementById("attach-btn"),
     mediaToggle: document.getElementById("media-toggle"),
     mediaPhotoBtn: document.getElementById("media-photo-btn"),
+    mediaI2iBtn: document.getElementById("media-i2i-btn"),
     mediaVideoBtn: document.getElementById("media-video-btn"),
+    mediaI2vBtn: document.getElementById("media-i2v-btn"),
+    imageOptionsControls: document.getElementById("image-options-controls"),
+    imageRatioSelect: document.getElementById("image-ratio-select"),
+    imageStepsSelect: document.getElementById("image-steps-select"),
     videoLengthControls: document.getElementById("video-length-controls"),
     durationToggle: document.getElementById("duration-toggle"),
     durationButtons: document.querySelectorAll(".duration-btn"),
+    videoResSelect: document.getElementById("video-res-select"),
+    videoStepsSelect: document.getElementById("video-steps-select"),
+    videoStyleSelect: document.getElementById("video-style-select"),
+    videoCameraSelect: document.getElementById("video-camera-select"),
+    videoFitSelect: document.getElementById("video-fit-select"),
+    videoEnhancerToggle: document.getElementById("video-enhancer-toggle"),
     sharpVideoPromptBtn: document.getElementById("sharp-video-prompt-btn"),
+    i2vExtraPanel: document.getElementById("i2v-extra-panel"),
+    i2vDescRow: document.getElementById("i2v-desc-row"),
+    i2vImageDesc: document.getElementById("i2v-image-desc"),
+    motionPresets: document.getElementById("motion-presets"),
     promptInput: document.getElementById("prompt-input"),
     clearPromptBtn: document.getElementById("clear-prompt-btn"),
     generateBtn: document.getElementById("generate-btn"),
@@ -118,6 +136,7 @@
     modalVideo: document.getElementById("modal-video"),
     modalNoMedia: document.getElementById("modal-no-media"),
     modalClose: document.getElementById("modal-close"),
+    modalMakeVideoBtn: document.getElementById("modal-make-video-btn"),
     modalRefBtn: document.getElementById("modal-ref-btn"),
     modalReuseBtn: document.getElementById("modal-reuse-btn"),
     modalDownloadBtn: document.getElementById("modal-download-btn"),
@@ -173,7 +192,8 @@
   }
 
   function isVideoItem(item) {
-    return item.media_type === "video" || String(item.file || "").toLowerCase().endsWith(".webm");
+    const f = String(item && item.file || "").toLowerCase();
+    return item.media_type === "video" || item.type === "video" || f.endsWith(".mp4") || f.endsWith(".webm");
   }
 
   function clearSession() {
@@ -190,7 +210,7 @@
     state.autoVideoPromptApplied = false;
     state.selectedFaqId = null;
     setMediaType("photo");
-    setVideoDuration("auto");
+    setVideoFrames(49);
     localStorage.removeItem("auth_token");
     stopStatusPolling();
     stopJobPolling();
@@ -199,13 +219,13 @@
     renderAuthView();
   }
 
-  function applySharpVideoPrompt(selectDuration10) {
+  function applySharpVideoPrompt(selectDefaultFrames) {
     if (!els.promptInput) return;
-    if (state.mediaType !== "video") {
+    if (state.mediaType !== "video" && state.mediaType !== "i2v") {
       setMediaType("video");
     }
-    if (selectDuration10) {
-      setVideoDuration("10");
+    if (selectDefaultFrames) {
+      setVideoFrames(49);
     }
     els.promptInput.value = state.sharpVideoPrompt;
     state.autoVideoPromptApplied = true;
@@ -214,41 +234,72 @@
     els.promptInput.focus();
   }
 
-  function setVideoDuration(val) {
-    const allowed = new Set(["auto", "3", "5", "8", "10"]);
-    const next = allowed.has(String(val || "").toLowerCase()) ? String(val).toLowerCase() : "auto";
-    state.videoDuration = next;
+  function setVideoFrames(frames) {
+    const parsed = parseInt(frames, 10);
+    const allowed = [25, 49, 65, 81, 97];
+    const next = allowed.indexOf(parsed) !== -1 ? parsed : 49;
+    state.videoFrames = next;
     els.durationButtons.forEach(function (btn) {
-      const active = btn.dataset.duration === next;
+      const active = parseInt(btn.dataset.frames, 10) === next;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", String(active));
     });
   }
 
   function setMediaType(type) {
-    const nextType = type === "video" ? "video" : "photo";
+    const nextType = (type === "video" || type === "i2v" || type === "i2i") ? type : "photo";
     const prevType = state.mediaType;
     state.mediaType = nextType;
-    els.mediaPhotoBtn.classList.toggle("active", state.mediaType === "photo");
-    els.mediaVideoBtn.classList.toggle("active", state.mediaType === "video");
-    els.mediaPhotoBtn.setAttribute("aria-pressed", String(state.mediaType === "photo"));
-    els.mediaVideoBtn.setAttribute("aria-pressed", String(state.mediaType === "video"));
-    if (els.videoLengthControls) {
-      els.videoLengthControls.hidden = state.mediaType !== "video";
+    els.mediaPhotoBtn.classList.toggle("active", nextType === "photo");
+    if (els.mediaI2iBtn) {
+      els.mediaI2iBtn.classList.toggle("active", nextType === "i2i");
+      els.mediaI2iBtn.setAttribute("aria-pressed", String(nextType === "i2i"));
     }
+    els.mediaVideoBtn.classList.toggle("active", nextType === "video");
+    if (els.mediaI2vBtn) {
+      els.mediaI2vBtn.classList.toggle("active", nextType === "i2v");
+      els.mediaI2vBtn.setAttribute("aria-pressed", String(nextType === "i2v"));
+    }
+    els.mediaPhotoBtn.setAttribute("aria-pressed", String(nextType === "photo"));
+    els.mediaVideoBtn.setAttribute("aria-pressed", String(nextType === "video"));
+
+    const isAnyVideo = nextType === "video" || nextType === "i2v";
+    if (els.imageOptionsControls) {
+      els.imageOptionsControls.hidden = isAnyVideo;
+    }
+    if (els.videoLengthControls) {
+      els.videoLengthControls.hidden = !isAnyVideo;
+    }
+    if (els.videoFitSelect) {
+      els.videoFitSelect.hidden = nextType !== "i2v";
+    }
+    if (els.i2vExtraPanel) {
+      els.i2vExtraPanel.hidden = !isAnyVideo;
+    }
+    if (els.i2vDescRow) {
+      els.i2vDescRow.hidden = !(nextType === "i2v" && state.sourceImageDesc);
+      if (els.i2vImageDesc) {
+        els.i2vImageDesc.textContent = state.sourceImageDesc || "";
+      }
+    }
+
     els.mediaToggle.classList.remove("attention");
-    els.promptInput.placeholder = state.mediaType === "video"
-      ? "Describe the video scene, motion, and lighting (max 10s)..."
-      : "Describe the photo you want to create...";
+    els.promptInput.placeholder = nextType === "i2v"
+      ? "Describe what should move in the image (e.g., waves and smiles)..."
+      : (nextType === "i2i"
+        ? "Attach an image (+ button) and describe the edit or style change..."
+        : (nextType === "video"
+          ? "Describe the video scene, motion, and lighting..."
+          : "Describe the photo you want to create..."));
 
     if (els.promptInput) {
       const curVal = els.promptInput.value.trim();
-      if (state.mediaType === "video" && !curVal) {
+      if (nextType === "video" && !curVal) {
         els.promptInput.value = state.sharpVideoPrompt;
         state.autoVideoPromptApplied = true;
         autoResizeTextarea();
       } else if (
-        state.mediaType === "photo" &&
+        nextType !== "video" &&
         prevType === "video" &&
         state.autoVideoPromptApplied &&
         curVal === state.sharpVideoPrompt.trim()
@@ -359,10 +410,36 @@
 
     els.refThumb.src = state.referencePreviewUrl;
     els.refName.textContent = file.name || "Reference photo";
-    els.refHint.textContent = "Reference photo attached — describe your prompt or generate";
+    els.refHint.textContent = state.mediaType === "i2v"
+      ? "Source photo attached — describe motion and generate video"
+      : "Reference photo attached — describe your prompt or generate";
     els.refPreviewRow.hidden = false;
     showNotice(els.generateError, "");
     updateGenerateAvailability();
+  }
+
+  function makeVideoFromImage(item) {
+    if (!item || !item.file) return;
+    closeModal();
+    clearReferenceImage();
+    state.sourceImageId = item.id || item.image_id || item.file;
+    state.sourceImageUrl = "/outputs/" + encodeURIComponent(item.file);
+    state.sourceImageDesc = item.user_prompt || item.prompt || "";
+    state.autoVideoPromptApplied = false;
+
+    els.refThumb.src = state.sourceImageUrl;
+    els.refName.textContent = item.file;
+    els.refHint.textContent = "Generated image selected for Image-to-Video (no re-upload needed)";
+    els.refPreviewRow.hidden = false;
+
+    setRoute("create");
+    setMediaType("i2v");
+    if (!els.promptInput.value.trim()) {
+      els.promptInput.value = "";
+    }
+    autoResizeTextarea();
+    updateGenerateAvailability();
+    els.promptInput.focus();
   }
 
   function clearReferenceImage() {
@@ -371,9 +448,18 @@
     }
     state.referenceFile = null;
     state.referencePreviewUrl = "";
+    state.sourceImageId = "";
+    state.sourceImageUrl = "";
+    state.sourceImageDesc = "";
     els.refThumb.src = "";
     els.refFileInput.value = "";
     els.refPreviewRow.hidden = true;
+    if (els.i2vDescRow) {
+      els.i2vDescRow.hidden = true;
+    }
+    if (els.i2vImageDesc) {
+      els.i2vImageDesc.textContent = "";
+    }
     updateGenerateAvailability();
   }
 
@@ -565,14 +651,24 @@
   function updateGenerateAvailability() {
     const rawVal = els.promptInput.value;
     const hasText = Boolean(rawVal.trim());
-    const hasImage = Boolean(state.referenceFile);
+    const hasImage = Boolean(state.referenceFile || state.sourceImageId);
     if (els.clearPromptBtn) {
       els.clearPromptBtn.hidden = !rawVal.length;
     }
-    if (hasImage) {
-      els.refHint.textContent = "Reference photo attached — describe your prompt or generate";
+    if (state.referenceFile) {
+      els.refHint.textContent = state.mediaType === "i2v"
+        ? "Source photo attached — describe motion and generate video"
+        : (state.mediaType === "i2i"
+          ? "Input image attached — describe the Image-to-Image edit"
+          : "Reference photo attached — describe your prompt or generate");
     }
-    els.generateBtn.disabled = (!hasText && !hasImage);
+    if (state.mediaType === "i2v") {
+      els.generateBtn.disabled = !(hasImage && (hasText || Boolean(state.sourceImageDesc)));
+    } else if (state.mediaType === "i2i") {
+      els.generateBtn.disabled = !(hasImage && hasText);
+    } else {
+      els.generateBtn.disabled = (!hasText && !hasImage);
+    }
   }
 
   async function checkStatus() {
@@ -863,7 +959,9 @@
 
     const mediaBadge = document.createElement("span");
     mediaBadge.className = "feed-media-badge" + (vidFlag ? " is-video" : "");
-    mediaBadge.textContent = vidFlag ? "Video" : "Photo";
+    mediaBadge.textContent = vidFlag
+      ? (item.source_image_id ? "Video · From image" : "Video")
+      : "Photo";
 
     const topRight = document.createElement("div");
     topRight.className = "feed-card-topright";
@@ -871,9 +969,10 @@
     const metaSpan = document.createElement("span");
     metaSpan.className = "feed-time-label";
     const timeStr = item.time ? new Date(item.time * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Ready";
-    metaSpan.textContent = vidFlag && item.duration_sec
-      ? item.duration_sec + "s · " + timeStr
-      : timeStr;
+    const dimPart = item.width && item.height ? item.width + "×" + item.height + " · " : "";
+    const durPart = vidFlag && item.duration_sec ? item.duration_sec + "s · " : "";
+    const vramPart = item.peak_vram_mb ? Math.round(item.peak_vram_mb) + "MB · " : "";
+    metaSpan.textContent = dimPart + durPart + vramPart + timeStr;
 
     const eyeBtn = document.createElement("button");
     eyeBtn.type = "button";
@@ -977,6 +1076,17 @@
       }
     });
 
+    if (!vidFlag) {
+      const makeVidBtn = document.createElement("button");
+      makeVidBtn.type = "button";
+      makeVidBtn.className = "btn btn-outline btn-sm";
+      makeVidBtn.textContent = "Make Video from this Image";
+      makeVidBtn.addEventListener("click", function () {
+        makeVideoFromImage(item);
+      });
+      right.appendChild(makeVidBtn);
+    }
+
     right.appendChild(reuseBtn);
     right.appendChild(dlLink);
     right.appendChild(delBtn);
@@ -1071,9 +1181,38 @@
     });
   }
 
+  function isJobActive(job) {
+    if (!job) return false;
+    return ["queued", "loading_model", "generating", "saving", "running"].indexOf(job.status) !== -1;
+  }
+
+  function isJobDone(job) {
+    return job && (job.status === "done" || job.status === "completed");
+  }
+
+  function isJobFailed(job) {
+    return job && (job.status === "failed" || job.status === "error");
+  }
+
+  function isJobCancelled(job) {
+    return job && (job.status === "cancelled" || job.status === "stopped");
+  }
+
+  function formatJobStatusText(job) {
+    if (!job) return "";
+    if (job.cancel_note) return job.cancel_note;
+    if (job.status_text) {
+      return job.elapsed_sec ? job.status_text + " (" + job.elapsed_sec + "s)" : job.status_text;
+    }
+    if (job.status === "queued") {
+      return "Queued #" + (job.queue_position || 1) + " — waiting...";
+    }
+    return "Generating... (" + (job.elapsed_sec || 0) + "s)";
+  }
+
   async function stopJobById(jobId, editMode, overrideMediaType) {
     try {
-      const res = await fetch("/api/jobs/" + encodeURIComponent(jobId) + "/stop", {
+      const res = await fetch("/api/jobs/" + encodeURIComponent(jobId) + "/cancel", {
         method: "POST",
         headers: authHeaders(),
         credentials: "same-origin"
@@ -1084,23 +1223,20 @@
       }
       const job = await res.json().catch(function () { return null; });
       if (editMode && job) {
-        const nextType = overrideMediaType || (job.media_type === "video" ? "video" : "photo");
+        const jtype = job.job_type || "";
+        const nextType = overrideMediaType || (
+          jtype === "image-to-video" ? "i2v" : ((jtype === "text-to-video" || job.media_type === "video") ? "video" : "photo")
+        );
         state.autoVideoPromptApplied = false;
         els.promptInput.value = (job.prompt === "Reference photo" || job.prompt === "Reference image") ? "" : (job.prompt || "");
         setMediaType(nextType);
-        if (nextType === "video" && job.duration_sec) {
-          const rounded = String(Math.round(Number(job.duration_sec)));
-          if (["3", "5", "8", "10"].indexOf(rounded) !== -1) {
-            setVideoDuration(rounded);
-          }
-        }
         autoResizeTextarea();
         updateGenerateAvailability();
         els.promptInput.focus();
       }
       await pollJobsOnce();
     } catch (_err) {
-      showNotice(els.generateError, "Could not stop generation job.");
+      showNotice(els.generateError, "Could not cancel generation job.");
     }
   }
 
@@ -1131,11 +1267,9 @@
   }
 
   function renderQueueStrip() {
-    const activeJobs = state.jobs.filter(function (j) {
-      return j.status === "running" || j.status === "queued";
-    });
+    const activeJobs = state.jobs.filter(isJobActive);
 
-    // Keep a single Stop button on the inline pending card when only 1 job is active
+    // Keep a single Cancel button on the inline pending card when only 1 job is active
     if (activeJobs.length <= 1) {
       els.queueStrip.hidden = true;
       els.queueList.textContent = "";
@@ -1155,10 +1289,10 @@
 
       const badge = document.createElement("span");
       badge.className = "queue-badge";
-      const typeLabel = job.media_type === "video" ? "Video" : "Photo";
-      badge.textContent = job.status === "running"
-        ? "Running " + typeLabel + " · " + (job.elapsed_sec || 0) + "s"
-        : "Queued #" + (job.queue_position || 1) + " · " + typeLabel;
+      const typeLabel = (job.job_type && job.job_type.indexOf("video") !== -1) || job.media_type === "video" ? "Video" : "Image";
+      badge.textContent = job.status === "queued"
+        ? "Queued #" + (job.queue_position || 1) + " · " + typeLabel
+        : (job.progress || 0) + "% · " + typeLabel;
 
       const text = document.createElement("span");
       text.className = "queue-text";
@@ -1173,7 +1307,7 @@
       const stopBtn = document.createElement("button");
       stopBtn.type = "button";
       stopBtn.className = "btn btn-outline btn-sm";
-      stopBtn.textContent = "Stop";
+      stopBtn.textContent = "Cancel";
       stopBtn.addEventListener("click", function () {
         stopJobById(job.id, false);
       });
@@ -1197,12 +1331,7 @@
   }
 
   function syncPendingFeedItems() {
-    // Update or remove inline pending cards for running/queued jobs
-    const activeIds = new Set(
-      state.jobs
-        .filter(function (j) { return j.status === "running" || j.status === "queued"; })
-        .map(function (j) { return j.id; })
-    );
+    const activeIds = new Set(state.jobs.filter(isJobActive).map(function (j) { return j.id; }));
 
     Array.from(els.createFeed.querySelectorAll(".pending-job-card")).forEach(function (card) {
       const jid = card.dataset.jobId;
@@ -1212,27 +1341,29 @@
       }
       const job = state.jobs.find(function (j) { return j.id === jid; });
       const statusEl = card.querySelector(".pending-status-text");
+      const barEl = card.querySelector(".job-progress-bar");
       if (job && statusEl) {
-        statusEl.textContent = job.status === "running"
-          ? "Synthesizing " + job.media_type + "... (" + (job.elapsed_sec || 0) + "s)"
-          : "Queued #" + (job.queue_position || 1) + " — preparing canvas...";
+        statusEl.textContent = formatJobStatusText(job);
+      }
+      if (job && barEl) {
+        barEl.style.width = Math.max(0, Math.min(100, Number(job.progress || 0))) + "%";
       }
     });
 
     let finishedAny = false;
     state.jobs.forEach(function (job) {
       if (state.completedJobIds.has(job.id)) return;
-      if (job.status === "completed" && job.result) {
+      if (isJobDone(job) && job.result) {
         state.completedJobIds.add(job.id);
         finishedAny = true;
         appendFeedItem(job.result, job._refDataUrl || "");
-      } else if (job.status === "error") {
+      } else if (isJobFailed(job)) {
         state.completedJobIds.add(job.id);
-        showNotice(els.generateError, job.error || "FLUX failed to generate output.");
-        appendStatusFeedCard("Generation failed", job.error || "FLUX did not return an image.", job);
-      } else if (job.status === "stopped") {
+        showNotice(els.generateError, job.error || "Generation failed.");
+        appendStatusFeedCard("Generation failed", job.error || "Model did not return an output.", job);
+      } else if (isJobCancelled(job)) {
         state.completedJobIds.add(job.id);
-        appendStatusFeedCard("Generation stopped", "Stopped \"" + (job.prompt || "prompt") + "\".", job);
+        appendStatusFeedCard("Generation cancelled", "Cancelled \"" + (job.prompt || "prompt") + "\".", job);
       }
     });
 
@@ -1245,32 +1376,52 @@
   async function pollJobsOnce() {
     if (!state.loggedIn) return;
     try {
-      const res = await fetch("/api/jobs", {
-        headers: authHeaders(),
-        credentials: "same-origin"
-      });
-      if (res.status === 401) {
-        clearSession();
-        return;
-      }
-      if (!res.ok) return;
-      const serverJobs = await res.json();
+      const activeTracked = state.jobs.filter(isJobActive);
       const prevRefs = {};
       state.jobs.forEach(function (j) {
         if (j._refDataUrl) prevRefs[j.id] = j._refDataUrl;
       });
-      state.jobs = (Array.isArray(serverJobs) ? serverJobs : []).map(function (j) {
-        if (prevRefs[j.id]) j._refDataUrl = prevRefs[j.id];
-        return j;
-      });
+
+      if (activeTracked.length > 0) {
+        const updated = await Promise.all(activeTracked.map(async function (tracked) {
+          const r = await fetch("/api/jobs/" + encodeURIComponent(tracked.id), {
+            headers: authHeaders(),
+            credentials: "same-origin"
+          });
+          if (r.status === 401) return { _unauth: true };
+          if (!r.ok) return tracked;
+          const j = await r.json();
+          if (prevRefs[j.id]) j._refDataUrl = prevRefs[j.id];
+          return j;
+        }));
+        if (updated.some(function (u) { return u && u._unauth; })) {
+          clearSession();
+          return;
+        }
+        const byId = {};
+        updated.forEach(function (u) { if (u && u.id) byId[u.id] = u; });
+        state.jobs = state.jobs.map(function (j) { return byId[j.id] || j; });
+      } else {
+        const res = await fetch("/api/jobs", {
+          headers: authHeaders(),
+          credentials: "same-origin"
+        });
+        if (res.status === 401) {
+          clearSession();
+          return;
+        }
+        if (!res.ok) return;
+        const serverJobs = await res.json();
+        state.jobs = (Array.isArray(serverJobs) ? serverJobs : []).map(function (j) {
+          if (prevRefs[j.id]) j._refDataUrl = prevRefs[j.id];
+          return j;
+        });
+      }
 
       renderQueueStrip();
       syncPendingFeedItems();
 
-      const hasActive = state.jobs.some(function (j) {
-        return j.status === "running" || j.status === "queued";
-      });
-      if (!hasActive) {
+      if (!state.jobs.some(isJobActive)) {
         stopJobPolling();
       }
     } catch (_err) {
@@ -1315,20 +1466,27 @@
     orbWrap.appendChild(ringInner);
     orbWrap.appendChild(core);
 
+    const isAnyVid = (job.job_type && job.job_type.indexOf("video") !== -1) || job.media_type === "video";
     const statusText = document.createElement("div");
     statusText.className = "ai-loader-label pending-status-text";
-    statusText.textContent = job.status === "running"
-      ? "Synthesizing " + job.media_type + "... (0s)"
-      : "Queued #" + (job.queue_position || 1) + " — preparing canvas...";
+    statusText.textContent = formatJobStatusText(job);
+
+    const progressWrap = document.createElement("div");
+    progressWrap.className = "job-progress-wrap";
+    const progressBar = document.createElement("div");
+    progressBar.className = "job-progress-bar";
+    progressBar.style.width = Math.max(0, Math.min(100, Number(job.progress || 0))) + "%";
+    progressWrap.appendChild(progressBar);
 
     const subText = document.createElement("div");
     subText.className = "ai-loader-sub";
-    subText.textContent = job.media_type === "video"
-      ? "Rendering motion frames with HK DigiVerse AI"
-      : "Crafting pixels with HK DigiVerse AI";
+    subText.textContent = isAnyVid
+      ? "Generating real video with Lightricks/LTX-Video"
+      : "Crafting image with FLUX.2 Klein";
 
     loaderStage.appendChild(orbWrap);
     loaderStage.appendChild(statusText);
+    loaderStage.appendChild(progressWrap);
     loaderStage.appendChild(subText);
     card.appendChild(loaderStage);
 
@@ -1338,11 +1496,11 @@
     const right = document.createElement("div");
     right.className = "generating-actions";
 
-    const switchTarget = job.media_type === "video" ? "photo" : "video";
+    const switchTarget = isAnyVid ? "photo" : "video";
     const switchBtn = document.createElement("button");
     switchBtn.type = "button";
     switchBtn.className = "btn btn-outline btn-sm";
-    switchBtn.textContent = switchTarget === "photo" ? "Switch to Photo" : "Switch to Video";
+    switchBtn.textContent = switchTarget === "photo" ? "Switch to Image" : "Switch to Video";
     switchBtn.addEventListener("click", function () {
       stopJobById(job.id, true, switchTarget);
     });
@@ -1358,7 +1516,7 @@
     const stopBtn = document.createElement("button");
     stopBtn.type = "button";
     stopBtn.className = "btn btn-primary btn-sm";
-    stopBtn.textContent = "Stop";
+    stopBtn.textContent = "Cancel";
     stopBtn.addEventListener("click", function () {
       stopJobById(job.id, false);
     });
@@ -1387,26 +1545,52 @@
     e.preventDefault();
 
     if (!state.mediaType) {
-      showNotice(els.generateError, "Choose Photo or Video first before generating.");
+      showNotice(els.generateError, "Choose a mode first before generating.");
       els.mediaToggle.classList.add("attention");
       return;
     }
 
     const prompt = els.promptInput.value.trim();
     const refFile = state.referenceFile;
-    if (!prompt && !refFile) {
+    const sourceImageId = state.sourceImageId;
+    const sourceImageUrl = state.sourceImageUrl;
+    const sourceImageDesc = state.sourceImageDesc;
+    const chosenMedia = state.mediaType;
+
+    if (chosenMedia === "i2v" && !refFile && !sourceImageId) {
+      showNotice(els.generateError, "Upload a photo or click 'Make Video from this Image' on an existing image first.");
+      return;
+    }
+    if (chosenMedia === "i2i" && !refFile && !sourceImageId) {
+      showNotice(els.generateError, "Attach an input photo (+ button) for Image-to-Image generation.");
+      return;
+    }
+    if (!prompt && !refFile && !(chosenMedia === "i2v" && sourceImageId)) {
       showNotice(els.generateError, "Write a prompt or attach a reference photo first.");
       return;
     }
 
-    if (!state.canRunFlux && state.preflightError) {
+    if ((chosenMedia === "photo" || chosenMedia === "i2i") && !state.canRunFlux && state.preflightError) {
       showNotice(els.generateError, state.preflightError);
       return;
     }
 
-    const refDataUrl = await fileToDataUrl(refFile);
-    const chosenMedia = state.mediaType;
-    const chosenDuration = chosenMedia === "video" ? state.videoDuration : "";
+    const refDataUrl = refFile ? await fileToDataUrl(refFile) : sourceImageUrl;
+
+    const resVal = (els.videoResSelect && els.videoResSelect.value) || "512x320";
+    const resParts = resVal.split("x");
+    const vidW = parseInt(resParts[0], 10) || 512;
+    const vidH = parseInt(resParts[1], 10) || 320;
+    const vidFrames = state.videoFrames || 49;
+    const vidSteps = parseInt((els.videoStepsSelect && els.videoStepsSelect.value) || "8", 10) || 8;
+    const vidStyle = (els.videoStyleSelect && els.videoStyleSelect.value) || "Realistic";
+    const vidCamera = (els.videoCameraSelect && els.videoCameraSelect.value) || "static";
+    const vidFit = (els.videoFitSelect && els.videoFitSelect.value) || "center_crop";
+    const vidEnhancer = els.videoEnhancerToggle ? els.videoEnhancerToggle.checked : true;
+    const imgRatioRaw = (els.imageRatioSelect && els.imageRatioSelect.value) || "auto";
+    const imgFixedPx = (imgRatioRaw === "512" || imgRatioRaw === "768") ? parseInt(imgRatioRaw, 10) : null;
+    const imgRatio = imgFixedPx ? "1:1" : imgRatioRaw;
+    const imgSteps = parseInt((els.imageStepsSelect && els.imageStepsSelect.value) || "4", 10) || 4;
 
     showNotice(els.generateError, "");
     els.promptInput.value = "";
@@ -1416,30 +1600,108 @@
 
     try {
       let res;
-      if (refFile) {
-        const formData = new FormData();
-        formData.append("image", refFile, refFile.name || "reference.png");
-        formData.append("prompt", prompt);
-        formData.append("media_type", chosenMedia);
-        if (chosenMedia === "video" && chosenDuration && chosenDuration !== "auto") {
-          formData.append("duration_sec", chosenDuration);
+      if (chosenMedia === "i2v") {
+        if (refFile) {
+          const formData = new FormData();
+          formData.append("image", refFile, refFile.name || "reference.png");
+          formData.append("prompt", prompt);
+          formData.append("width", String(vidW));
+          formData.append("height", String(vidH));
+          formData.append("num_frames", String(vidFrames));
+          formData.append("steps", String(vidSteps));
+          formData.append("round_dims", "1");
+          formData.append("style", vidStyle);
+          formData.append("camera", vidCamera);
+          formData.append("fit_mode", vidFit);
+          formData.append("use_enhancer", vidEnhancer ? "1" : "0");
+          res = await fetch("/api/generate/image-to-video", {
+            method: "POST",
+            headers: authHeaders(),
+            credentials: "same-origin",
+            body: formData
+          });
+        } else {
+          res = await fetch("/api/generate/image-to-video", {
+            method: "POST",
+            headers: authHeaders({ "Content-Type": "application/json" }),
+            credentials: "same-origin",
+            body: JSON.stringify({
+              source_image_id: sourceImageId,
+              image_description: sourceImageDesc,
+              prompt: prompt,
+              width: vidW,
+              height: vidH,
+              num_frames: vidFrames,
+              steps: vidSteps,
+              round_dims: true,
+              style: vidStyle,
+              camera: vidCamera,
+              fit_mode: vidFit,
+              use_enhancer: vidEnhancer
+            })
+          });
         }
-        res = await fetch("/api/jobs", {
-          method: "POST",
-          headers: authHeaders(),
-          credentials: "same-origin",
-          body: formData
-        });
-      } else {
-        const payload = { prompt: prompt, media_type: chosenMedia };
-        if (chosenMedia === "video" && chosenDuration && chosenDuration !== "auto") {
-          payload.duration_sec = Number(chosenDuration);
-        }
-        res = await fetch("/api/jobs", {
+      } else if (chosenMedia === "video") {
+        res = await fetch("/api/generate/text-to-video", {
           method: "POST",
           headers: authHeaders({ "Content-Type": "application/json" }),
           credentials: "same-origin",
-          body: JSON.stringify(payload)
+          body: JSON.stringify({
+            prompt: prompt,
+            width: vidW,
+            height: vidH,
+            num_frames: vidFrames,
+            steps: vidSteps,
+            round_dims: true,
+            style: vidStyle,
+            camera: vidCamera,
+            use_enhancer: vidEnhancer
+          })
+        });
+      } else if (chosenMedia === "i2i" || refFile) {
+        if (refFile) {
+          const formData = new FormData();
+          formData.append("image", refFile, refFile.name || "reference.png");
+          formData.append("prompt", prompt);
+          formData.append("aspect_ratio", imgRatio);
+          if (imgFixedPx) {
+            formData.append("width", String(imgFixedPx));
+            formData.append("height", String(imgFixedPx));
+          }
+          formData.append("steps", String(imgSteps));
+          res = await fetch("/api/generate/image-to-image", {
+            method: "POST",
+            headers: authHeaders(),
+            credentials: "same-origin",
+            body: formData
+          });
+        } else {
+          res = await fetch("/api/generate/image-to-image", {
+            method: "POST",
+            headers: authHeaders({ "Content-Type": "application/json" }),
+            credentials: "same-origin",
+            body: JSON.stringify({
+              source_image_id: sourceImageId,
+              prompt: prompt,
+              aspect_ratio: imgRatio,
+              width: imgFixedPx || undefined,
+              height: imgFixedPx || undefined,
+              steps: imgSteps
+            })
+          });
+        }
+      } else {
+        res = await fetch("/api/generate/text-to-image", {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          credentials: "same-origin",
+          body: JSON.stringify({
+            prompt: prompt,
+            aspect_ratio: imgRatio,
+            width: imgFixedPx || undefined,
+            height: imgFixedPx || undefined,
+            steps: imgSteps
+          })
         });
       }
 
@@ -1516,7 +1778,7 @@
 
       const typeBadge = document.createElement("span");
       typeBadge.className = "gallery-media-badge";
-      typeBadge.textContent = vid ? "Video" : "Photo";
+      typeBadge.textContent = vid ? (item.source_image_id ? "Video · From image" : "Video") : "Photo";
       thumbBtn.appendChild(typeBadge);
 
       thumbBtn.addEventListener("click", function () {
@@ -1566,6 +1828,17 @@
         delBtn.disabled = true;
         await deleteImageByFile(item.file);
       });
+
+      if (!vid) {
+        const makeVidBtn = document.createElement("button");
+        makeVidBtn.type = "button";
+        makeVidBtn.className = "btn btn-outline btn-sm";
+        makeVidBtn.textContent = "Make Video from this Image";
+        makeVidBtn.addEventListener("click", function () {
+          makeVideoFromImage(item);
+        });
+        actions.appendChild(makeVidBtn);
+      }
 
       actions.appendChild(dlBtn);
       actions.appendChild(delBtn);
@@ -1629,6 +1902,9 @@
       els.modalCopyBtn.hidden = !(item.prompt || "").trim();
     }
 
+    if (els.modalMakeVideoBtn) {
+      els.modalMakeVideoBtn.hidden = !hasFile || vid;
+    }
     els.modalRefBtn.hidden = !hasFile || vid;
     els.modalDownloadBtn.hidden = !hasFile;
     els.modalDeleteBtn.hidden = !hasFile;
@@ -1841,12 +2117,31 @@
     }
 
     els.mediaPhotoBtn.addEventListener("click", function () { setMediaType("photo"); });
+    if (els.mediaI2iBtn) {
+      els.mediaI2iBtn.addEventListener("click", function () { setMediaType("i2i"); });
+    }
     els.mediaVideoBtn.addEventListener("click", function () { setMediaType("video"); });
+    if (els.mediaI2vBtn) {
+      els.mediaI2vBtn.addEventListener("click", function () { setMediaType("i2v"); });
+    }
     els.durationButtons.forEach(function (btn) {
       btn.addEventListener("click", function () {
-        setVideoDuration(btn.dataset.duration || "auto");
+        setVideoFrames(btn.dataset.frames || 49);
       });
     });
+    if (els.motionPresets) {
+      els.motionPresets.addEventListener("click", function (e) {
+        const chip = e.target.closest(".motion-chip");
+        if (!chip) return;
+        const motion = chip.dataset.motion || "";
+        if (!motion) return;
+        els.promptInput.value = motion;
+        state.autoVideoPromptApplied = false;
+        autoResizeTextarea();
+        updateGenerateAvailability();
+        els.promptInput.focus();
+      });
+    }
     if (els.sharpVideoPromptBtn) {
       els.sharpVideoPromptBtn.addEventListener("click", function () {
         applySharpVideoPrompt(true);
@@ -1964,6 +2259,13 @@
         closeModal();
       }
     });
+
+    if (els.modalMakeVideoBtn) {
+      els.modalMakeVideoBtn.addEventListener("click", function () {
+        if (!state.modalItem || isVideoItem(state.modalItem)) return;
+        makeVideoFromImage(state.modalItem);
+      });
+    }
 
     els.modalRefBtn.addEventListener("click", async function () {
       if (!state.modalItem || isVideoItem(state.modalItem)) return;

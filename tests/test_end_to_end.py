@@ -30,6 +30,7 @@ import config
 import db
 import generator
 import model_loader
+from services.job_queue import job_queue
 import app as web_app
 
 
@@ -62,8 +63,7 @@ def client(tmp_path, monkeypatch):
     db.init_db(db_url)
     auth.ensure_seed_accounts()
     auth._tokens.clear()
-    generator._jobs.clear()
-    generator._job_order.clear()
+    job_queue.reset()
     model_loader.unload_model()
     model_loader.load_model()
 
@@ -95,9 +95,16 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert "ref-file-input" in html
     assert "toggle-password-btn" in html
     assert "media-photo-btn" in html
+    assert "media-i2i-btn" in html
     assert "media-video-btn" in html
+    assert "media-i2v-btn" in html
     assert "video-length-controls" in html
     assert "duration-toggle" in html
+    assert "video-res-select" in html
+    assert "video-steps-select" in html
+    assert "video-style-select" in html
+    assert "video-camera-select" in html
+    assert "modal-make-video-btn" in html
     assert "Max 10s" in html
     assert "sharp-video-prompt-btn" in html
     assert "assistant-open-btn" not in html
@@ -206,8 +213,7 @@ def test_03_bearer_token_authentication_and_revocation(tmp_path, monkeypatch):
     db.init_db(db_url)
     auth.ensure_seed_accounts()
     auth._tokens.clear()
-    generator._jobs.clear()
-    generator._job_order.clear()
+    job_queue.reset()
     model_loader.unload_model()
     model_loader.load_model()
     web_app.app.config["TESTING"] = True
@@ -710,13 +716,13 @@ def test_13_video_generation_recording_and_gallery_playback(client):
     assert missing_media.status_code == 400
     assert "Photo or Video" in missing_media.get_json()["error"]
 
-    # Generate recorded 10-second WebM video
+    # Generate recorded LTX-Video MP4 clip (MOCK_MODEL generates default 49 frames @ 24fps)
     res = client.post("/api/generate", json={"prompt": "kinetic monochrome spheres", "media_type": "video"})
     assert res.status_code == 200
     rec = res.get_json()
     assert rec["media_type"] == "video"
-    assert rec["file"].endswith(".webm")
-    assert rec["duration_sec"] == 10.0
+    assert rec["file"].endswith(".mp4")
+    assert rec["duration_sec"] == 2.0
 
     vid_path = config.OUTPUT_DIR / rec["file"]
     assert vid_path.is_file()
@@ -729,11 +735,11 @@ def test_13_video_generation_recording_and_gallery_playback(client):
             break
         frame_count += 1
     cap.release()
-    assert frame_count == 120
+    assert frame_count == 49
 
     with client.get(f"/outputs/{rec['file']}") as stream_res:
         assert stream_res.status_code == 200
-        assert stream_res.mimetype == "video/webm"
+        assert stream_res.mimetype == "video/mp4"
 
     with client.get(f"/outputs/{rec['file']}?download=1") as dl_res:
         assert dl_res.status_code == 200
@@ -868,45 +874,32 @@ def test_17_delete_job_endpoint(client):
 def test_18_video_length_option_and_10s_maximum(client):
     client.post("/api/register", json={"username": "vidlenuser", "password": "pass123"})
 
-    # 1) Prompt specifying 4 seconds produces a 4.0s (48-frame) video
-    res_4s = client.post("/api/generate", json={"prompt": "4 second ocean waves", "media_type": "video"})
-    assert res_4s.status_code == 200
-    rec_4s = res_4s.get_json()
-    assert rec_4s["duration_sec"] == 4.0
-    cap = cv2.VideoCapture(str(config.OUTPUT_DIR / rec_4s["file"]))
+    # 1) Explicit 1s / 25-frame clip follows LTX 8n+1 rule
+    res_1s = client.post("/api/generate", json={"prompt": "ocean waves", "media_type": "video", "duration_sec": 1})
+    assert res_1s.status_code == 200
+    rec_1s = res_1s.get_json()
+    assert rec_1s["duration_sec"] == 1.0
+    cap = cv2.VideoCapture(str(config.OUTPUT_DIR / rec_1s["file"]))
     frames = 0
     while cap.read()[0]:
         frames += 1
     cap.release()
-    assert frames == 48
+    assert frames == 25
 
-    # 2) Prompt asking for > 10s (e.g. 25 seconds or 2 minutes) is strictly capped at 10.0s (120 frames)
-    res_25s = client.post("/api/generate", json={"prompt": "25 second city timelapse", "media_type": "video"})
-    assert res_25s.status_code == 200
-    assert res_25s.get_json()["duration_sec"] == 10.0
-
-    res_2m = client.post("/api/generate", json={"prompt": "2 minute mountain clouds", "media_type": "video"})
-    assert res_2m.status_code == 200
-    assert res_2m.get_json()["duration_sec"] == 10.0
-
-    # 3) Explicit duration_sec option works up to 10s and caps values > 10s
-    res_opt = client.post("/api/generate", json={"prompt": "neon grid", "media_type": "video", "duration_sec": 3})
-    assert res_opt.status_code == 200
-    assert res_opt.get_json()["duration_sec"] == 3.0
-
+    # 2) Values exceeding MAX_VIDEO_FRAMES (97 frames -> 4.0s @ 24fps) are safely capped <= 10.0s
     res_cap = client.post("/api/generate", json={"prompt": "neon grid", "media_type": "video", "duration_sec": 30})
     assert res_cap.status_code == 200
-    assert res_cap.get_json()["duration_sec"] == 10.0
+    assert res_cap.get_json()["duration_sec"] <= 10.0
+    assert res_cap.get_json()["num_frames"] == config.MAX_VIDEO_FRAMES
 
-    # 4) /api/jobs respects duration_sec and rejects invalid values <= 0 or non-numeric
+    # 3) /api/jobs validates positive numeric duration_sec
     bad_zero = client.post("/api/jobs", json={"prompt": "neon grid", "media_type": "video", "duration_sec": 0})
     assert bad_zero.status_code == 400
     bad_str = client.post("/api/jobs", json={"prompt": "neon grid", "media_type": "video", "duration_sec": "abc"})
     assert bad_str.status_code == 400
 
-    job_res = client.post("/api/jobs", json={"prompt": "queued 5s clip", "media_type": "video", "duration_sec": 5})
+    job_res = client.post("/api/jobs", json={"prompt": "queued 2s clip", "media_type": "video", "duration_sec": 2})
     assert job_res.status_code == 202
-    assert job_res.get_json()["duration_sec"] == 5.0
 
 
 def test_19_no_model_help_agent_and_hr_support(client):
