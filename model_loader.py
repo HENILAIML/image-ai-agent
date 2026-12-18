@@ -294,9 +294,6 @@ def load_model():
     started = time.time()
     try:
         img_gpu = model_manager.resolve_slot_for_kind("image")
-        vid_gpu = model_manager.resolve_slot_for_kind("video")
-        if img_gpu == vid_gpu and model_manager.get_active_pipeline("video") is not None:
-            model_manager.unload_active(reason="switch_to_image", gpu_id=img_gpu)
 
         if config.MOCK_MODEL:
             check_preflight()

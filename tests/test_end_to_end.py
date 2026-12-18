@@ -12,7 +12,6 @@ import time
 import urllib.error
 import urllib.request
 
-import cv2
 from PIL import Image
 import pytest
 
@@ -96,17 +95,16 @@ def test_01_ui_markup_no_size_controls_monochrome_theme(client):
     assert "toggle-password-btn" in html
     assert "media-photo-btn" in html
     assert "media-i2i-btn" in html
-    assert "media-video-btn" in html
-    assert "media-i2v-btn" in html
-    assert "video-length-controls" in html
-    assert "duration-toggle" in html
-    assert "video-res-select" in html
-    assert "video-steps-select" in html
-    assert "video-style-select" in html
-    assert "video-camera-select" in html
-    assert "modal-make-video-btn" in html
-    assert "Max 10s" in html
-    assert "sharp-video-prompt-btn" in html
+    assert "media-video-btn" not in html
+    assert "media-i2v-btn" not in html
+    assert "video-length-controls" not in html
+    assert "duration-toggle" not in html
+    assert "video-res-select" not in html
+    assert "video-steps-select" not in html
+    assert "video-style-select" not in html
+    assert "video-camera-select" not in html
+    assert "modal-make-video-btn" not in html
+    assert "sharp-video-prompt-btn" not in html
     assert "assistant-open-btn" not in html
     assert "nav-assistant" in html
     assert html.index("nav-gallery") < html.index("nav-assistant")
@@ -708,50 +706,55 @@ def test_12_mongodb_backend_and_uri_password_resolution(client, monkeypatch):
     assert client.get("/api/history").get_json() == []
 
 
-def test_13_video_generation_recording_and_gallery_playback(client):
-    client.post("/api/register", json={"username": "videomaker", "password": "pass123"})
+def test_13_video_generation_removed_and_old_records_safe(client):
+    client.post("/api/register", json={"username": "photomaker", "password": "pass123"})
 
-    # /api/jobs requires explicit Photo or Video selection
-    missing_media = client.post("/api/jobs", json={"prompt": "kinetic monochrome spheres"})
-    assert missing_media.status_code == 400
-    assert "Photo or Video" in missing_media.get_json()["error"]
+    # Video generation via /api/generate and /api/jobs is rejected cleanly
+    bad_gen = client.post("/api/generate", json={"prompt": "kinetic monochrome spheres", "media_type": "video"})
+    assert bad_gen.status_code == 400
+    bad_job = client.post("/api/jobs", json={"prompt": "kinetic monochrome spheres", "media_type": "video"})
+    assert bad_job.status_code == 400
 
-    # Generate recorded LTX-Video MP4 clip (MOCK_MODEL generates default 49 frames @ 24fps)
-    res = client.post("/api/generate", json={"prompt": "kinetic monochrome spheres", "media_type": "video"})
-    assert res.status_code == 200
-    rec = res.get_json()
-    assert rec["media_type"] == "video"
-    assert rec["file"].endswith(".mp4")
-    assert rec["duration_sec"] == 2.0
+    # Dedicated video endpoints return 404
+    for endpoint in ("/api/generate/text-to-video", "/api/generate/image-to-video", "/api/video/text-to-video", "/api/video/image-to-video"):
+        assert client.post(endpoint, json={"prompt": "test"}).status_code == 404
+    assert client.get("/api/video/history").status_code == 404
+    assert client.get("/api/video/status/job_1").status_code == 404
 
-    vid_path = config.OUTPUT_DIR / rec["file"]
-    assert vid_path.is_file()
+    # Normal photo generation + gallery/history still work alongside a legacy video record in DB
+    img_res = client.post("/api/generate", json={"prompt": "monochrome studio sphere", "media_type": "photo"})
+    assert img_res.status_code == 200
+    rec = img_res.get_json()
+    assert rec["media_type"] == "photo"
+    assert rec["file"].endswith(".png")
 
-    cap = cv2.VideoCapture(str(vid_path))
-    frame_count = 0
-    while True:
-        ok, _ = cap.read()
-        if not ok:
-            break
-        frame_count += 1
-    cap.release()
-    assert frame_count == 49
-
-    with client.get(f"/outputs/{rec['file']}") as stream_res:
-        assert stream_res.status_code == 200
-        assert stream_res.mimetype == "video/mp4"
-
-    with client.get(f"/outputs/{rec['file']}?download=1") as dl_res:
-        assert dl_res.status_code == 200
-        assert "attachment" in dl_res.headers.get("Content-Disposition", "")
+    old_vid = config.OUTPUT_DIR / "vid_old_999.mp4"
+    old_vid.write_bytes(b"old-video-data")
+    db.save_image_and_prompt(
+        {
+            "id": "vid_old_999",
+            "image_id": "vid_old_999",
+            "file": "vid_old_999.mp4",
+            "prompt": "legacy video prompt",
+            "mode": "text-to-video",
+            "media_type": "video",
+            "duration_sec": 2.0,
+            "width": 512,
+            "height": 320,
+            "seed": 7,
+            "time": int(time.time()) + 10,
+            "user": "photomaker",
+            "user_key": "photomaker",
+        },
+        config.PROMPT_LIMIT,
+    )
 
     hist = client.get("/api/history").get_json()
-    assert len(hist) == 1 and hist[0]["media_type"] == "video"
+    assert len(hist) == 1 and hist[0]["file"] == rec["file"]
     prompts = client.get("/api/prompts").get_json()
-    assert len(prompts) == 1 and prompts[0]["media_type"] == "video"
-
-    assert client.delete(f"/api/image/{rec['file']}").status_code == 200
-    assert not vid_path.exists()
+    assert len(prompts) == 1 and prompts[0]["prompt"] == "monochrome studio sphere"
+    assert client.get("/outputs/vid_old_999.mp4").status_code == 404
+    assert old_vid.is_file()
 
 
 def test_14_run_queue_stop_and_edit_cancel(client, monkeypatch):
@@ -773,7 +776,7 @@ def test_14_run_queue_stop_and_edit_cancel(client, monkeypatch):
     j1 = j1_res.get_json()
     assert started.wait(timeout=2)
 
-    j2_res = client.post("/api/jobs", json={"prompt": "second queued prompt", "media_type": "video"})
+    j2_res = client.post("/api/jobs", json={"prompt": "second queued prompt", "media_type": "photo"})
     assert j2_res.status_code == 202
     j2 = j2_res.get_json()
     assert j2["status"] == "queued"
@@ -871,45 +874,26 @@ def test_17_delete_job_endpoint(client):
     assert client.delete(f"/api/jobs/{jid}").status_code == 404
 
 
-def test_18_video_length_option_and_10s_maximum(client):
-    client.post("/api/register", json={"username": "vidlenuser", "password": "pass123"})
+def test_18_image_only_jobs_default_and_reject_video(client):
+    client.post("/api/register", json={"username": "imgonlyuser", "password": "pass123"})
 
-    # 1) Explicit 1s / 25-frame clip follows LTX 8n+1 rule
-    res_1s = client.post("/api/generate", json={"prompt": "ocean waves", "media_type": "video", "duration_sec": 1})
-    assert res_1s.status_code == 200
-    rec_1s = res_1s.get_json()
-    assert rec_1s["duration_sec"] == 1.0
-    cap = cv2.VideoCapture(str(config.OUTPUT_DIR / rec_1s["file"]))
-    frames = 0
-    while cap.read()[0]:
-        frames += 1
-    cap.release()
-    assert frames == 25
-
-    # 2) Values exceeding MAX_VIDEO_FRAMES (97 frames -> 4.0s @ 24fps) are safely capped <= 10.0s
-    res_cap = client.post("/api/generate", json={"prompt": "neon grid", "media_type": "video", "duration_sec": 30})
-    assert res_cap.status_code == 200
-    assert res_cap.get_json()["duration_sec"] <= 10.0
-    assert res_cap.get_json()["num_frames"] == config.MAX_VIDEO_FRAMES
-
-    # 3) /api/jobs validates positive numeric duration_sec
-    bad_zero = client.post("/api/jobs", json={"prompt": "neon grid", "media_type": "video", "duration_sec": 0})
-    assert bad_zero.status_code == 400
-    bad_str = client.post("/api/jobs", json={"prompt": "neon grid", "media_type": "video", "duration_sec": "abc"})
-    assert bad_str.status_code == 400
-
-    job_res = client.post("/api/jobs", json={"prompt": "queued 2s clip", "media_type": "video", "duration_sec": 2})
+    job_res = client.post("/api/jobs", json={"prompt": "queued studio portrait"})
     assert job_res.status_code == 202
+    assert job_res.get_json()["media_type"] == "photo"
+
+    bad_res = client.post("/api/jobs", json={"prompt": "neon grid", "media_type": "video"})
+    assert bad_res.status_code == 400
 
 
 def test_19_no_model_help_agent_and_hr_support(client):
     assert client.get("/api/assistant/faqs").status_code == 401
-    assert client.post("/api/assistant/ask", json={"id": "video_spec"}).status_code == 401
+    assert client.post("/api/assistant/ask", json={"id": "how_to_create_image"}).status_code == 401
 
     client.post("/api/register", json={"username": "helperuser", "password": "pass123"})
 
     health = client.get("/health").get_json()
     assert "HR" in health["hr_notice"]
+    assert "video" not in health["models"]
     assert health["models"]["assistant"]["mode"] == "predefined"
     assert health["models"]["assistant"]["model"] is None
 
@@ -920,25 +904,22 @@ def test_19_no_model_help_agent_and_hr_support(client):
     assert faqs_data["model"] is None
     assert "HR" in faqs_data["hr_notice"]
     assert faqs_data["input_locked_by_default"] is True
-    assert "10-second" in faqs_data["sharp_video_prompt"]
+    assert "sharp_video_prompt" not in faqs_data
 
     ids = [f["id"] for f in faqs_data["faqs"]]
-    assert ids == ["what_is_studio", "how_to_make_video", "how_to_create_image", "hr_support"]
+    assert ids == ["what_is_studio", "how_to_edit_image", "how_to_create_image", "hr_support"]
     assert faqs_data["faqs"][0]["question"] == "What is this HK DigiVerse AI Studio?"
-    assert faqs_data["faqs"][1]["question"] == "How to make a video?"
+    assert faqs_data["faqs"][1]["question"] == "How to edit an image (Image-to-Image)?"
     assert faqs_data["faqs"][2]["question"] == "How to create an image?"
     assert "HR" in faqs_data["faqs"][3]["question"]
 
-    # Consistent predefined Video & Image answers
-    spec1 = client.post("/api/assistant/ask", json={"id": "how_to_make_video"}).get_json()
-    spec2 = client.post("/api/assistant/ask", json={"question": "How to make a video?"}).get_json()
-    assert spec1["id"] == "how_to_make_video"
-    assert spec2["id"] == "how_to_make_video"
+    # Consistent predefined Image-to-Image & Image answers
+    spec1 = client.post("/api/assistant/ask", json={"id": "how_to_edit_image"}).get_json()
+    spec2 = client.post("/api/assistant/ask", json={"question": "How to edit an image (Image-to-Image)?"}).get_json()
+    assert spec1["id"] == "how_to_edit_image"
+    assert spec2["id"] == "how_to_edit_image"
     assert spec1["answer"] == spec2["answer"]
-    assert "10 seconds" in spec1["answer"]
-    assert "Stop" in spec1["answer"] and "Edit" in spec1["answer"]
-    assert spec1["quick_action"]["media_type"] == "video"
-    assert spec1["quick_action"]["duration_sec"] == "10"
+    assert spec1["quick_action"]["media_type"] == "photo"
 
     photo_ans = client.post("/api/assistant/ask", json={"id": "how_to_create_image"}).get_json()
     assert photo_ans["id"] == "how_to_create_image"

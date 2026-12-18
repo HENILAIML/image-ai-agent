@@ -199,7 +199,7 @@
         </div>
       </header>
 
-      <!-- PAGE 1: CREATE (PHOTO OR VIDEO + QUEUE + STOP/EDIT) -->
+      <!-- PAGE 1: CREATE (TEXT-TO-IMAGE & IMAGE-TO-IMAGE + QUEUE + STOP/EDIT) -->
       <main id="page-create" class="page page-create">
         <div class="preflight-wrap" id="preflight-wrap" hidden>
           <p class="notice-banner preflight-banner" id="preflight-banner" role="alert"></p>
@@ -211,7 +211,7 @@
             <img class="studio-logo studio-logo-xl empty-logo" src="{{ url_for('static', filename='logo.png') }}" alt="HK DigiVerse AI Studio logo">
             <h2>HK DigiVerse AI Studio</h2>
             <p class="muted empty-desc">
-              Create AI Photos &amp; Videos. <strong>Photo</strong> is selected by default — write your prompt or attach a reference photo.
+              Create AI Photos with FLUX.2 Klein. <strong>Text-to-Image</strong> is selected by default — write your prompt or attach a reference photo.
             </p>
           </div>
         </div>
@@ -244,11 +244,9 @@
 
             <div class="composer-top-controls">
               <span class="mode-prompt-label" id="mode-prompt-label">Mode</span>
-              <div class="media-toggle" id="media-toggle" role="group" aria-label="Select Text-to-Image, Image-to-Image, Text-to-Video, or Image-to-Video">
+              <div class="media-toggle" id="media-toggle" role="group" aria-label="Select Text-to-Image or Image-to-Image">
                 <button type="button" class="media-btn active" id="media-photo-btn" data-media="photo" aria-pressed="true">Text-to-Image</button>
                 <button type="button" class="media-btn" id="media-i2i-btn" data-media="i2i" aria-pressed="false">Image-to-Image</button>
-                <button type="button" class="media-btn" id="media-video-btn" data-media="video" aria-pressed="false">Text-to-Video</button>
-                <button type="button" class="media-btn" id="media-i2v-btn" data-media="i2v" aria-pressed="false">Image-to-Video</button>
               </div>
 
               <div class="image-options-controls" id="image-options-controls">
@@ -270,71 +268,6 @@
                   <option value="40">40</option>
                 </select>
               </div>
-
-              <div class="video-length-controls" id="video-length-controls" hidden>
-                <span class="mode-prompt-label" id="video-length-label">Duration / Frames (8n+1)</span>
-                <div class="duration-toggle" id="duration-toggle" role="group" aria-label="Select LTX-Video duration and frames">
-                  <button type="button" class="media-btn duration-btn" data-frames="25" aria-pressed="false">1s (25f)</button>
-                  <button type="button" class="media-btn duration-btn active" data-frames="49" aria-pressed="true">2s (49f)</button>
-                  <button type="button" class="media-btn duration-btn" data-frames="65" aria-pressed="false">2.7s (65f)</button>
-                  <button type="button" class="media-btn duration-btn" data-frames="81" aria-pressed="false">3.4s (81f)</button>
-                  <button type="button" class="media-btn duration-btn" data-frames="97" aria-pressed="false">4s (97f)</button>
-                </div>
-                <select class="compact-select" id="video-res-select" aria-label="Video resolution">
-                  <option value="512x320" selected>512×320 (T4 Safe)</option>
-                  <option value="704x480">704×480</option>
-                  <option value="768x512">768×512</option>
-                </select>
-                <select class="compact-select" id="video-steps-select" aria-label="Video inference steps">
-                  <option value="8" selected>8 steps (Distilled)</option>
-                  <option value="6">6 steps (Fast)</option>
-                  <option value="12">12 steps</option>
-                  <option value="16">16 steps</option>
-                </select>
-                <select class="compact-select" id="video-style-select" aria-label="Video style">
-                  <option value="Realistic" selected>Realistic</option>
-                  <option value="Cartoon/Anime">Cartoon/Anime</option>
-                  <option value="3D/Pixar-like">3D/Pixar-like</option>
-                  <option value="Illustration/Painting">Illustration/Painting</option>
-                  <option value="Car/Driving">Car/Driving</option>
-                  <option value="Other">Other</option>
-                </select>
-                <select class="compact-select" id="video-camera-select" aria-label="Camera movement">
-                  <option value="static" selected>Static camera</option>
-                  <option value="slow zoom in">Slow zoom in</option>
-                  <option value="slow zoom out">Slow zoom out</option>
-                  <option value="pan left">Pan left</option>
-                  <option value="pan right">Pan right</option>
-                  <option value="follow subject">Follow subject</option>
-                </select>
-                <select class="compact-select" id="video-fit-select" aria-label="Image fit mode" hidden>
-                  <option value="center_crop" selected>Center crop</option>
-                  <option value="letterbox">Letterbox</option>
-                </select>
-                <label class="enhancer-toggle-label">
-                  <input type="checkbox" id="video-enhancer-toggle" checked>
-                  <span>Enhance prompt</span>
-                </label>
-                <span class="duration-max-hint" id="video-max-hint">Max 10s</span>
-                <button type="button" class="media-btn sharp-prompt-btn" id="sharp-video-prompt-btn" title="Insert an editable LTX-Video prompt">Sample prompt</button>
-              </div>
-            </div>
-
-            <div class="i2v-extra-panel" id="i2v-extra-panel" hidden>
-              <div class="i2v-desc-row" id="i2v-desc-row" hidden>
-                <span class="mode-prompt-label">Image description:</span>
-                <span class="i2v-desc-text" id="i2v-image-desc"></span>
-              </div>
-              <div class="motion-presets" id="motion-presets" role="group" aria-label="Motion presets">
-                <button type="button" class="motion-chip" data-motion="waves and smiles warmly toward the camera">Wave and smile</button>
-                <button type="button" class="motion-chip" data-motion="walks smoothly forward">Walk forward</button>
-                <button type="button" class="motion-chip" data-motion="blinks naturally and looks around">Blink and look around</button>
-                <button type="button" class="motion-chip" data-motion="dances energetically in rhythm">Dance</button>
-                <button type="button" class="motion-chip" data-motion="gentle wind blows hair and clothes softly">Wind and hair/cloth</button>
-                <button type="button" class="motion-chip" data-motion="drives smoothly forward along an open scenic road, wheels spinning naturally">Car driving</button>
-                <button type="button" class="motion-chip" data-motion="subtle idle breathing and natural ambient motion">Subtle idle motion</button>
-              </div>
-              <p class="video-honest-note">Short clips (2–4s) and gentle motion hold identity best · Output is silent MP4.</p>
             </div>
 
             <div class="composer-input-row">
@@ -378,7 +311,7 @@
         </div>
       </main>
 
-      <!-- PAGE 2: GALLERY (STORED PHOTOS + RECORDED VIDEOS) -->
+      <!-- PAGE 2: GALLERY (STORED PHOTOS) -->
       <main id="page-gallery" class="page page-gallery" hidden>
         <div class="gallery-container">
           <div class="gallery-toolbar">
@@ -388,13 +321,12 @@
                 <path d="M21 21l-4.35-4.35"/>
               </svg>
               <label for="gallery-search" class="sr-only">Filter gallery by prompt</label>
-              <input type="search" id="gallery-search" placeholder="Search photos & recorded videos by prompt...">
+              <input type="search" id="gallery-search" placeholder="Search photos by prompt...">
             </div>
             <div class="gallery-toolbar-right">
               <div class="gallery-filters" role="group" aria-label="Filter media type">
                 <button type="button" class="filter-pill active" data-filter="all">All</button>
                 <button type="button" class="filter-pill" data-filter="photo">Photos</button>
-                <button type="button" class="filter-pill" data-filter="video">Videos</button>
               </div>
               <span class="gallery-count-pill" id="gallery-count">0 items</span>
             </div>
@@ -403,7 +335,7 @@
           <p class="notice-banner" id="gallery-error" role="alert" hidden></p>
 
           <div class="gallery-empty" id="gallery-empty" hidden>
-            <p class="muted">No stored photos or videos yet. Generate one to see it here.</p>
+            <p class="muted">No stored photos yet. Generate one to see it here.</p>
           </div>
 
           <div class="gallery-grid" id="gallery-grid"></div>
@@ -412,7 +344,7 @@
     </div>
   </div>
 
-  <!-- MEDIA LIGHTBOX MODAL (PHOTO & VIDEO PREVIEW / PROMPT COPY / DOWNLOAD / DELETE) -->
+  <!-- MEDIA LIGHTBOX MODAL (PHOTO PREVIEW / PROMPT COPY / DOWNLOAD / DELETE) -->
   <div class="modal-backdrop" id="image-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden>
     <div class="modal-dialog">
       <div class="modal-top">
@@ -426,7 +358,6 @@
       </div>
       <div class="modal-image-wrap">
         <img id="modal-image" src="" alt="" hidden>
-        <video id="modal-video" controls loop autoplay muted playsinline hidden></video>
         <p class="muted modal-no-media" id="modal-no-media" hidden>No stored image preview for this prompt.</p>
       </div>
       <div class="modal-prompt-section">
@@ -437,7 +368,6 @@
         <p class="modal-prompt" id="modal-prompt"></p>
       </div>
       <div class="modal-actions">
-        <button type="button" class="btn btn-outline" id="modal-make-video-btn">Make Video from this Image</button>
         <button type="button" class="btn btn-outline" id="modal-ref-btn">Use as reference</button>
         <button type="button" class="btn btn-outline" id="modal-reuse-btn">Use prompt</button>
         <a class="btn btn-primary" id="modal-download-btn" href="#" download>Download</a>

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import gc
 import inspect
+from io import BytesIO
 import logging
 from pathlib import Path
 import random
@@ -11,7 +12,7 @@ import time
 import uuid
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 import config
 import db
@@ -73,13 +74,53 @@ def resolve_image_steps(steps: int | None = None) -> int:
     return val
 
 
-def _ensure_flux_loaded() -> Any:
-    """Load FLUX.2 Klein via model_manager on GPU 0 (unloading video only if sharing one GPU)."""
-    img_gpu = model_manager.resolve_slot_for_kind("image")
-    vid_gpu = model_manager.resolve_slot_for_kind("video")
-    if img_gpu == vid_gpu and model_manager.get_active_pipeline("video") is not None:
-        model_manager.unload_active(reason="switch_to_image", gpu_id=img_gpu)
+_ALLOWED_PIL_FORMATS = {
+    "JPEG": ".jpg",
+    "PNG": ".png",
+    "WEBP": ".webp",
+}
 
+
+def validate_and_load_uploaded_image(file_storage, temp_dir: Path | None = None) -> tuple[Image.Image, Path]:
+    """Validate jpg/png/webp upload size + Pillow signature, save safely with random UUID, return RGB image."""
+    if file_storage is None or not getattr(file_storage, "filename", ""):
+        raise ValueError("Please attach a jpg, png, or webp image file.")
+
+    ext = Path(file_storage.filename).suffix.lower().lstrip(".")
+    if ext not in ("jpg", "jpeg", "png", "webp"):
+        raise ValueError("Only jpg, jpeg, png, and webp images are allowed.")
+
+    raw = file_storage.read()
+    max_bytes = int(getattr(config, "MAX_REF_UPLOAD_MB", 10)) * 1024 * 1024
+    if not raw:
+        raise ValueError("Uploaded image file is empty.")
+    if len(raw) > max_bytes:
+        raise ValueError(f"Uploaded image exceeds {getattr(config, 'MAX_REF_UPLOAD_MB', 10)} MB limit.")
+
+    try:
+        probe = Image.open(BytesIO(raw))
+        fmt = (probe.format or "").upper()
+        probe.verify()
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise ValueError("Uploaded file is not a valid image.") from exc
+
+    if fmt not in _ALLOWED_PIL_FORMATS:
+        raise ValueError("Only valid JPEG, PNG, or WebP images are supported.")
+
+    img = Image.open(BytesIO(raw))
+    img.load()
+    rgb = ImageOps.exif_transpose(img).convert("RGB")
+
+    tmp_root = temp_dir or (config.OUTPUT_DIR / "tmp_uploads")
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    safe_name = f"ref_{uuid.uuid4().hex}{_ALLOWED_PIL_FORMATS[fmt]}"
+    tmp_path = tmp_root / safe_name
+    rgb.save(tmp_path)
+    return rgb, tmp_path
+
+
+def _ensure_flux_loaded() -> Any:
+    """Load FLUX.2 Klein via model_manager on the configured GPU."""
     legacy_pipe = model_loader.get_pipeline()
     if legacy_pipe is not None and model_loader.get_state().get("status") == "ready":
         return legacy_pipe

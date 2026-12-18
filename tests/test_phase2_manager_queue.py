@@ -40,13 +40,14 @@ def test_unit_model_manager_exclusive_switch_and_unload(monkeypatch):
     assert st1["status"] == "ready"
     assert len(cleanup_calls) == 0
 
-    # Switching image -> video unloads image first and runs GC + CUDA cache cleanup
-    loaded_vid, st2 = mgr.ensure_loaded("video", lambda: {"pipeline": vid_pipe, "model_id": "wan-fake"})
-    assert loaded_vid is vid_pipe
-    assert st2["active_kind"] == "video"
+    # Unloading image runs GC + CUDA cache cleanup
+    mgr.unload_active("test_unload")
     assert mgr.get_active_pipeline("image") is None
     assert len(cleanup_calls) == 1
-    assert st2["last_vram_log"]["event"] == "load"
+
+    # Video model kind is no longer supported
+    with pytest.raises(ValueError):
+        mgr.ensure_loaded("video", lambda: {"pipeline": object()})
 
 
 def test_unit_model_manager_refuses_insufficient_vram_and_ram(monkeypatch):
@@ -69,7 +70,7 @@ def test_unit_model_manager_refuses_insufficient_vram_and_ram(monkeypatch):
         },
     )
     with pytest.raises(MemoryCheckError) as exc_vram:
-        mgr.ensure_loaded("video", lambda: object(), min_vram_gb=4.0)
+        mgr.ensure_loaded("image", lambda: object(), min_vram_gb=4.0)
     assert "need 4.0 GB free" in str(exc_vram.value)
     assert "1.20 GB available" in str(exc_vram.value)
     assert mgr.get_active_pipeline() is None
@@ -120,7 +121,7 @@ def test_unit_model_manager_load_failure_cleans_up(monkeypatch):
         raise RuntimeError("CUDA out of memory while loading weights")
 
     with pytest.raises(ModelLoadError) as exc:
-        mgr.ensure_loaded("video", failing_loader)
+        mgr.ensure_loaded("image", failing_loader)
     assert "GPU out of memory" in str(exc.value)
     assert mgr.get_status()["status"] == "error"
     assert mgr.get_active_pipeline() is None
@@ -156,7 +157,7 @@ def test_unit_job_queue_sequential_progress_cancel_and_recovery():
     j1 = queue.enqueue("text-to-image", "alice", "first", run_1)
     assert started_1.wait(timeout=2)
 
-    j_queued = queue.enqueue("text-to-video", "alice", "cancel while queued", run_3)
+    j_queued = queue.enqueue("image-to-image", "alice", "cancel while queued", run_3)
     assert j_queued["status"] == "queued"
     cancelled_q = queue.cancel_job(j_queued["id"], "alice")
     assert cancelled_q["status"] == "cancelled"
@@ -166,7 +167,7 @@ def test_unit_job_queue_sequential_progress_cancel_and_recovery():
 
     # Enqueue failing job 2 and recovering job 3
     j2 = queue.enqueue("text-to-image", "alice", "will fail", run_2)
-    j3 = queue.enqueue("image-to-video", "alice", "will succeed", run_3)
+    j3 = queue.enqueue("image-to-image", "alice", "will succeed", run_3)
 
     release_1.set()
 
@@ -200,7 +201,7 @@ def test_unit_job_queue_running_cancel_honest_checkpoint():
         ctx.raise_if_cancelled()
         return {"output_path": "outputs/never.png"}
 
-    j = queue.enqueue("text-to-video", "alice", "cancel during load", run_uncancellable)
+    j = queue.enqueue("text-to-image", "alice", "cancel during load", run_uncancellable)
     assert in_uncancellable.wait(timeout=2)
 
     resp = queue.cancel_job(j["id"], "alice")
@@ -216,7 +217,7 @@ def test_unit_job_queue_running_cancel_honest_checkpoint():
     assert queue.get_job(j["id"], "alice")["status"] == "cancelled"
 
 
-def test_unit_dual_gpu_slots_and_lanes_stay_separate(monkeypatch):
+def test_unit_image_gpu_slot_assignment(monkeypatch):
     monkeypatch.setattr(config, "MOCK_MODEL", False)
     mgr = ModelManager()
     monkeypatch.setattr(
@@ -240,12 +241,10 @@ def test_unit_dual_gpu_slots_and_lanes_stay_separate(monkeypatch):
     )
 
     flux_pipe = object()
-    ltx_pipe = object()
     _, st_img = mgr.ensure_loaded("image", lambda: {"pipeline": flux_pipe, "model_id": "flux", "device": "cuda:0"})
-    _, st_vid = mgr.ensure_loaded("video", lambda: {"pipeline": ltx_pipe, "model_id": "ltx", "device": "cuda:1"})
 
     assert st_img["gpu_id"] == 0
-    assert st_vid["gpu_id"] == 1
     assert mgr.get_active_pipeline("image") is flux_pipe
-    assert mgr.get_active_pipeline("video") is ltx_pipe
+    with pytest.raises(ValueError):
+        mgr.ensure_loaded("video", lambda: {"pipeline": object()})
     mgr.unload_active("done")

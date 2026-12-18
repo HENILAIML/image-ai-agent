@@ -18,7 +18,7 @@ from services.model_manager import (
 
 logger = logging.getLogger(__name__)
 
-VALID_JOB_TYPES = ("text-to-image", "image-to-image", "text-to-video", "image-to-video")
+VALID_JOB_TYPES = ("text-to-image", "image-to-image")
 
 
 class JobCancelledError(Exception):
@@ -70,11 +70,11 @@ class JobQueue:
 
     @staticmethod
     def _lane_for_job_type(job_type: str, gpu_id: int | None = None) -> tuple[str, int]:
+        _ = job_type
         if gpu_id is not None:
             idx = max(0, int(gpu_id))
             return f"gpu:{idx}", idx
-        kind = "video" if "video" in (job_type or "") else "image"
-        idx = resolve_target_gpu_id(kind)
+        idx = resolve_target_gpu_id("image")
         return f"gpu:{idx}", idx
 
     def _ensure_worker_locked(self, lane: str) -> None:

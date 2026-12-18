@@ -3,14 +3,14 @@ import re
 
 import config
 
-SHARP_10S_VIDEO_PROMPT = (
-    "Cinematic 10-second smooth tracking shot of glowing neon reflections on rain-slicked "
-    "city streets at night, crisp textures, dynamic lighting, 16:9"
-)
-
 SAMPLE_PHOTO_PROMPT = (
     "Editorial studio portrait of a watchmaker in warm tungsten workshop lighting, "
     "shallow depth of field, 85mm lens, crisp metal and leather textures, 16:9"
+)
+
+SAMPLE_EDIT_PROMPT = (
+    "Transform the scene into golden hour sunset lighting with warm reflections, "
+    "crisp details, and natural shadows"
 )
 
 UNMATCHED_ANSWER = (
@@ -36,37 +36,30 @@ def _faq_items() -> list[dict]:
                 "hk digiverse", "digiverse", "hkdgsr", "ai studio", "studio",
             ],
             "answer": (
-                "HK DigiVerse AI Studio is an internal AI media creation studio where you can generate "
-                "high-detail AI Photos (PNG) and smooth recorded Videos (up to 10-second WebM clips) "
-                "from text prompts or reference images.\n\n"
-                "It provides Photo & Video mode selection, a live run queue with Stop and Edit controls, "
+                "HK DigiVerse AI Studio is an internal AI image creation studio where you can generate "
+                "high-detail AI Photos (PNG) from text prompts or edit existing images with Image-to-Image.\n\n"
+                "It provides Text-to-Image & Image-to-Image modes, a live run queue with Cancel and Edit controls, "
                 "a searchable Gallery, Recent Prompts history, and Black/White themes."
             ),
             "quick_action": None,
         },
         {
-            "id": "how_to_make_video",
-            "category": "Question 2 · Video",
-            "question": "How to make a video?",
+            "id": "how_to_edit_image",
+            "category": "Question 2 · Image-to-Image",
+            "question": "How to edit an image (Image-to-Image)?",
             "keywords": [
-                "video", "webm", "10 seconds", "10s", "minutes", "video length", "fps",
+                "edit", "image-to-image", "i2i", "reference", "attach", "transform",
             ],
             "answer": (
-                "How to Make a Video:\n"
-                "1. How to enter the prompt: Click Video in the Mode bar above the prompt box. "
-                "When the prompt box is empty, an editable sharp 10-second video prompt is filled in "
-                "automatically—customize the scene, motion, lighting, and camera movement (or attach a reference photo).\n"
-                "2. How many minutes/seconds it creates: Videos are created in seconds, NOT minutes — "
-                "you can choose Auto, 3s, 5s, 8s, or 10s, and the maximum video length is strictly 10 seconds "
-                "(0.17 minutes, never more).\n"
-                "3. What kind of video we create: A smooth recorded WebM (VP8) motion clip at 12 FPS "
-                "(up to 768px max side, up to 120 frames). While generating, you can click Stop or Edit anytime."
+                "How to Edit an Image (Image-to-Image):\n"
+                "1. Click Image-to-Image in the Mode bar above the prompt box.\n"
+                "2. Click + to upload a JPG, PNG, or WebP photo (or pick a generated image from the Gallery using 'Use as reference').\n"
+                "3. Describe the edits you want (lighting, style, colors, scene) and click Generate."
             ),
             "quick_action": {
-                "label": "Use sharp 10s Video prompt",
-                "media_type": "video",
-                "duration_sec": "10",
-                "prompt": SHARP_10S_VIDEO_PROMPT,
+                "label": "Try Image-to-Image prompt",
+                "media_type": "photo",
+                "prompt": SAMPLE_EDIT_PROMPT,
             },
         },
         {
@@ -103,7 +96,7 @@ def _faq_items() -> list[dict]:
             ],
             "answer": (
                 f"{hr_notice}\n\n"
-                "If you face any problem in HK DigiVerse AI Studio—such as the Photo or Video model not working, "
+                "If you face any problem in HK DigiVerse AI Studio—such as the FLUX image model not working, "
                 "loading/memory errors, failed generations, or login/account issues—please reach out to HR so our team can fix it."
             ),
             "quick_action": None,
@@ -120,7 +113,6 @@ def list_faqs() -> dict:
         "hr_contact": config.HR_SUPPORT_CONTACT,
         "hr_email": config.HR_SUPPORT_EMAIL,
         "hr_notice": config.get_hr_notice(),
-        "sharp_video_prompt": SHARP_10S_VIDEO_PROMPT,
         "faqs": _faq_items(),
     }
 
@@ -129,9 +121,8 @@ def answer_question(question_id: str = "", query: str = "") -> dict:
     """Return the exact predefined answer by FAQ id or strict keyword match (no AI model)."""
     items = _faq_items()
     id_aliases = {
-        "video_guide": "how_to_make_video",
-        "video_spec": "how_to_make_video",
-        "how_first_video": "how_to_make_video",
+        "edit_guide": "how_to_edit_image",
+        "image_to_image": "how_to_edit_image",
         "photo_guide": "how_to_create_image",
         "how_first_image": "how_to_create_image",
         "photo_work": "how_to_create_image",

@@ -83,11 +83,8 @@ DTYPE = os.environ.get("DTYPE", "auto")
 # How to fit the model on the GPU: "auto" picks by GPU memory, or force "none", "model", "sequential"
 OFFLOAD = os.environ.get("OFFLOAD", "auto")
 
-# Dual-GPU pinout for Kaggle 2x T4: GPU 0 -> FLUX.2 Klein, GPU 1 -> LTX-Video 2B distilled.
-# Note: Keeping both GPUs visible (not overriding CUDA_VISIBLE_DEVICES to a single ID) lets one Flask
-# server assign cuda:0 and cuda:1 explicitly; for separate worker OS processes, set CUDA_VISIBLE_DEVICES before importing torch.
+# GPU pinout for FLUX.2 Klein (default cuda:0).
 IMAGE_GPU_ID = int(os.environ.get("IMAGE_GPU_ID", "0"))
-VIDEO_GPU_ID = int(os.environ.get("VIDEO_GPU_ID", "1"))
 MIN_FREE_DISK_GB = float(os.environ.get("MIN_FREE_DISK_GB", "10.0"))
 
 HOST = os.environ.get("HOST", "0.0.0.0")
@@ -156,33 +153,7 @@ USER_PASSWORD = os.environ.get("USER_PASSWORD", "")
 MIN_CPU_RAM_GB = float(os.environ.get("MIN_CPU_RAM_GB", "16.0"))
 MIN_FREE_RAM_GB = float(os.environ.get("MIN_FREE_RAM_GB", "3.5"))
 MIN_FREE_VRAM_IMAGE_GB = float(os.environ.get("MIN_FREE_VRAM_IMAGE_GB", "3.0"))
-MIN_FREE_VRAM_VIDEO_GB = float(os.environ.get("MIN_FREE_VRAM_VIDEO_GB", "4.0"))
 MAX_JOB_HISTORY = int(os.environ.get("MAX_JOB_HISTORY", "50"))
-
-# Real AI Video generation (Lightricks/LTX-Video 2B Distilled checkpoint ONLY via diffusers, or optional ComfyUI)
-VIDEO_BACKEND = (os.environ.get("VIDEO_BACKEND", "diffusers") or "diffusers").strip().lower()
-COMFYUI_URL = (os.environ.get("COMFYUI_URL", "") or "").strip()
-VIDEO_MODEL_REPO = (os.environ.get("VIDEO_MODEL_REPO", "Lightricks/LTX-Video") or "Lightricks/LTX-Video").strip()
-VIDEO_CHECKPOINT_FILE = (os.environ.get("VIDEO_CHECKPOINT_FILE", "ltxv-2b-0.9.8-distilled.safetensors") or "ltxv-2b-0.9.8-distilled.safetensors").strip()
-VIDEO_MODEL_PATH = (os.environ.get("VIDEO_MODEL_PATH", "") or "").strip()
-VIDEO_DTYPE = os.environ.get("VIDEO_DTYPE", "auto")
-VIDEO_OFFLOAD = os.environ.get("VIDEO_OFFLOAD", "auto")
-VIDEO_FP8_CAST = os.environ.get("VIDEO_FP8_CAST", "0").lower() in ("1", "true", "yes")
-VIDEO_WIDTH = int(os.environ.get("VIDEO_WIDTH", "512"))
-VIDEO_HEIGHT = int(os.environ.get("VIDEO_HEIGHT", "320"))
-MAX_VIDEO_WIDTH = int(os.environ.get("MAX_VIDEO_WIDTH", "768"))
-MAX_VIDEO_HEIGHT = int(os.environ.get("MAX_VIDEO_HEIGHT", "512"))
-VIDEO_FPS = int(os.environ.get("VIDEO_FPS", "24"))
-VIDEO_DEFAULT_DURATION = float(os.environ.get("VIDEO_DEFAULT_DURATION", "2.0"))
-MIN_VIDEO_FRAMES = 9
-DEFAULT_VIDEO_FRAMES = int(os.environ.get("DEFAULT_VIDEO_FRAMES", "49"))
-MAX_VIDEO_FRAMES = int(os.environ.get("MAX_VIDEO_FRAMES", "97"))
-VIDEO_STEPS = int(os.environ.get("VIDEO_STEPS", "8"))
-MAX_VIDEO_STEPS = int(os.environ.get("MAX_VIDEO_STEPS", "20"))
-VIDEO_GUIDANCE = float(os.environ.get("VIDEO_GUIDANCE", "1.0"))
-MAX_VIDEO_SECONDS = min(10.0, max(1.0, float(os.environ.get("MAX_VIDEO_SECONDS", "10.0"))))
-MIN_VIDEO_SECONDS = 1.0
-VIDEO_FRAMES = DEFAULT_VIDEO_FRAMES
 
 # HR support contact shown when a model is not working or users need help
 HR_SUPPORT_CONTACT = (os.environ.get("HR_SUPPORT_CONTACT") or "HR").strip() or "HR"

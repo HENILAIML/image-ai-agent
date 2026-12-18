@@ -85,18 +85,12 @@ def get_cuda_device_count() -> int:
     return 0
 
 
-def resolve_target_gpu_id(kind: str, cuda_count: int | None = None) -> int:
-    """Assign GPU 0 to FLUX.2 Klein and GPU 1 to LTX-Video when >=2 GPUs are present; otherwise GPU 0."""
-    norm = (kind or "image").strip().lower()
+def resolve_target_gpu_id(kind: str = "image", cuda_count: int | None = None) -> int:
+    """Assign configured IMAGE_GPU_ID (default cuda:0) to FLUX.2 Klein when CUDA GPUs are present."""
+    _ = kind
     count = get_cuda_device_count() if cuda_count is None else int(cuda_count)
     if count <= 1:
         return 0
-    if norm == "video":
-        vid_id = int(getattr(config, "VIDEO_GPU_ID", 1))
-        img_id = int(getattr(config, "IMAGE_GPU_ID", 0))
-        if vid_id == img_id:
-            vid_id = 1 if img_id != 1 else 0
-        return max(0, min(count - 1, vid_id))
     img_id = int(getattr(config, "IMAGE_GPU_ID", 0))
     return max(0, min(count - 1, img_id))
 
@@ -253,8 +247,8 @@ class ModelManager:
     @staticmethod
     def _normalize_kind(kind: str) -> str:
         norm = (kind or "").strip().lower()
-        if norm not in ("image", "video"):
-            raise ValueError(f"Unsupported model kind: {kind!r}. Expected 'image' or 'video'.")
+        if norm != "image":
+            raise ValueError(f"Unsupported model kind: {kind!r}. Expected 'image'.")
         return norm
 
     def register_loader(self, kind: str, loader_fn: Callable[[], Any]) -> None:
@@ -290,11 +284,7 @@ class ModelManager:
             return True, "", snap
 
         req_ram = float(config.MIN_FREE_RAM_GB if min_ram_gb is None else min_ram_gb)
-        req_vram = float(
-            (config.MIN_FREE_VRAM_VIDEO_GB if norm == "video" else config.MIN_FREE_VRAM_IMAGE_GB)
-            if min_vram_gb is None
-            else min_vram_gb
-        )
+        req_vram = float(config.MIN_FREE_VRAM_IMAGE_GB if min_vram_gb is None else min_vram_gb)
 
         avail_ram = snap.get("ram_avail_gb", 0.0)
         total_ram = snap.get("ram_total_gb", 0.0)

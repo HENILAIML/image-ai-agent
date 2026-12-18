@@ -15,6 +15,3 @@ peft>=0.13.0
 huggingface_hub>=0.27.0
 pillow>=10.0
 numpy>=1.26
-opencv-python>=4.9
-imageio>=2.34
-imageio-ffmpeg>=0.4.9
